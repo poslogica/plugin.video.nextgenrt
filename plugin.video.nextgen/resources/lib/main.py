@@ -8,10 +8,17 @@ Documentaries, each of which opens in place.
 
 Typical home-menu shortcut (skin-specific):
 
-    ActivateWindow(Videos,plugin://plugin.video.nextgen/,return)
+    ActivateWindow(Videos,"plugin://plugin.video.nextgen/",return)
 
-Each row launches its add-on with ``ActivateWindow(Videos,<plugin url>,return)``
-so the target's directory replaces this one and Back returns here.
+Each row's URL is the member add-on's own ``plugin://`` path with
+``isFolder=True``, so Kodi lists that add-on directly - this hub never runs a
+builtin and never changes the window itself.
+
+Do NOT "launch" a member with ``xbmc.executebuiltin('ActivateWindow(...)')`` and
+then call ``endOfDirectory()``: ``endOfDirectory`` tells Kodi the listing for the
+row's URL is finished, which restores the window to that row, which runs this
+plugin again, which calls ActivateWindow again - an endless loop. Point the row
+at the target URL instead and let Kodi do the navigation.
 """
 
 import sys
@@ -132,8 +139,10 @@ def list_members():
 
         if available:
             installed += 1
+            # Hand Kodi the member's own plugin path. It lists that add-on
+            # directly, so there is no window-changing builtin here at all.
             xbmcplugin.addDirectoryItem(
-                handle=HANDLE, url=build_url(action='open', addon=addon_id),
+                handle=HANDLE, url='plugin://%s/' % addon_id,
                 listitem=list_item, isFolder=True)
         else:
             # Make the gap visible rather than silently missing.
@@ -146,25 +155,6 @@ def list_members():
     xbmcplugin.endOfDirectory(HANDLE, succeeded=installed > 0)
 
 
-def open_member(addon_id):
-    """Open one of the NextGen add-ons in place."""
-    if not is_installed(addon_id):
-        notify('%s is not installed.' % addon_id, error=True)
-        return
-
-    target = 'plugin://%s/' % addon_id
-    log('Opening %s' % target)
-
-    # ActivateWindow replaces this directory with the target's; Back returns here.
-    # The path MUST be quoted: unquoted it resolves to an empty directory. The
-    # skin's own entries are written as ActivateWindow(Videos,"plugin://...",return).
-    # The ,return flag is what makes Back come back to the hub rather than Home.
-    xbmc.executebuiltin('ActivateWindow(Videos,"%s",return)' % target)
-
-    # Nothing gets resolved, so close this listing cleanly.
-    xbmcplugin.endOfDirectory(HANDLE, succeeded=True, cacheToDisc=False)
-
-
 def run():
     params = {}
     if len(sys.argv) > 2 and sys.argv[2]:
@@ -175,10 +165,9 @@ def run():
 
     log('Params: %s' % params)
 
-    if params.get('action') == 'open' and params.get('addon'):
-        open_member(params['addon'])
-    else:
-        list_members()
+    # Only one screen: the member rows carry their own plugin:// URLs, so there
+    # is nothing to dispatch. Any legacy ?action=open row just lists the hub.
+    list_members()
 
 
 if __name__ == '__main__':
