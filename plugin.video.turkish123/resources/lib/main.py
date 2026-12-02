@@ -270,7 +270,8 @@ def episode_from_title(title):
 # ---------------------------------------------------------------------------
 
 GROUP_STOPWORDS = re.compile(
-    r'\b(final|son|sezon|season|bolum|bölüm|episode|english|subtitles?|sub|dub|hd|4k)\b',
+    r'\b(final|son|sezon|season|bolum|bölüm|episode|english|subtitles?|sub|dub|hd|4k)\b'
+    r'|\b(the|a|an)\b',
     re.IGNORECASE)
 
 
@@ -306,8 +307,38 @@ except ValueError:
 # playlists that are clearly not a series
 NOT_A_SHOW = re.compile(
     r'promo|teaser|trailer|clip|short|highlight|best of|fragman|tan[ıi]t[ıi]m'
-    r'|behind the scenes|scene|interview|compilation|music',
+    r'|behind the scenes|scene|sahne|interview|compilation|music'
+    r'|\bözet\b|\bexclusive\b|\bbloopers?\b',
     re.IGNORECASE)
+
+# Playlist titles carry the show name plus a trailing descriptor. Strip it so
+# "Elif Full Episodes", "Elif Episodes with English Subtitle" and "Elif" all
+# collapse onto the same show instead of appearing three times.
+PLAYLIST_NOISE = re.compile(
+    r'^(?:the\s+)?(?:full\s+)?episodes?\s*[-–:|]\s*'
+    r'|[|:\-–]\s*(?:the\s+)?(?:full\s+)?episodes?.*$'
+    r'|\b(?:the\s+)?(?:full\s+)?episodes?\b.*$'
+    r'|\bwith\s+english\b.*$'
+    r'|\benglish\s+sub(?:titles?)?\b.*$'
+    r'|\b\d+\.?\s*sezon\b.*$'
+    r'|\bsezon\s*\d+\b.*$'
+    r'|\bseason\s*\d+\b.*$'
+    r'|\bb[oö]l[üu]mler\b.*$'
+    r'|#\w+',
+    re.IGNORECASE)
+
+# playlist names that are not a show at all
+GENERIC_NAMES = {'all', 'best', 'top', 'mixed', 'trending', 'latest', 'watch',
+                 'videos', 'playlist', 'new', 'popular'}
+
+
+def clean_playlist_title(title):
+    """Reduce a playlist title to the show name."""
+    cleaned = PLAYLIST_NOISE.sub(' ', title or '')
+    cleaned = re.sub(r'[|:\-–,\s]+$', '', cleaned)
+    cleaned = re.sub(r'^[|:\-–,\s]+', '', cleaned)
+    cleaned = re.sub(r'\s+', ' ', cleaned).strip()
+    return cleaned or (title or '').strip()
 
 
 _API_FAILED = {'flag': False}
@@ -908,7 +939,14 @@ def crawl_playlist_shows():
     shows = {}
     for (cid, channel_name), playlists in zip(each, batches):
         for playlist in playlists:
-            key = show_key(playlist['title'])
+            display = clean_playlist_title(playlist['title'])
+            if NOT_A_SHOW.search(display):
+                continue
+            if display.lower().strip(' .!') in GENERIC_NAMES:
+                continue
+            if re.match(r'^(?:top|best)\s*\d+$', display, re.IGNORECASE):
+                continue
+            key = show_key(display)
             if not key:
                 continue
             existing = shows.get(key)
@@ -916,7 +954,7 @@ def crawl_playlist_shows():
             if existing and existing.get('count', 0) >= playlist['count']:
                 continue
             shows[key] = {
-                'name': playlist['title'],
+                'name': display,
                 'playlist': playlist['id'],
                 'count': playlist['count'],
                 'thumb': playlist.get('thumb') or '',
