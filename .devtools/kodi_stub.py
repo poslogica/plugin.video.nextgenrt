@@ -164,6 +164,31 @@ def install(addon_path, addon_id='test.addon', strings=None):
     xbmcaddon = types.ModuleType('xbmcaddon')
     xbmcaddon.Addon = Addon
 
+    xbmcvfs = types.ModuleType('xbmcvfs')
+    xbmcvfs.translatePath = lambda p: p.replace(
+        'special://profile/', '/tmp/kodi-profile/').replace(
+        'special://home/', '/tmp/kodi-home/')
+    xbmcvfs.exists = lambda p: os.path.exists(p)
+    xbmcvfs.mkdirs = lambda p: os.makedirs(p, exist_ok=True)
+
+    class _File(object):
+        def __init__(self, path, mode='r'):
+            self._f = open(path, mode if 'b' in mode else mode)
+
+        def write(self, data):
+            if isinstance(data, str):
+                data = data.encode('utf-8')
+            self._f.write(data)
+
+        def read(self):
+            return self._f.read()
+
+        def close(self):
+            self._f.close()
+
+    xbmcvfs.File = _File
+    sys.modules['xbmcvfs'] = xbmcvfs
+
     sys.modules['xbmc'] = xbmc
     sys.modules['xbmcgui'] = xbmcgui
     sys.modules['xbmcplugin'] = xbmcplugin

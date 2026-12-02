@@ -1,0 +1,28 @@
+# Kodi Media Center language file
+# Addon Name: Turkish123
+# Addon id: plugin.video.turkish123
+# Addon Provider: poslogica
+
+msgctxt "Addon Summary"
+msgid "Turkish123"
+msgstr ""
+
+msgctxt "Addon Description"
+msgid "Browse and play Turkish TV series with English subtitles."
+msgstr ""
+
+msgctxt "#32010"
+msgid "Search"
+msgstr ""
+
+msgctxt "#32011"
+msgid "All Shows (A-Z)"
+msgstr ""
+
+msgctxt "#32012"
+msgid "Latest Shows"
+msgstr ""
+
+msgctxt "#32013"
+msgid "Genres"
+msgstr ""
