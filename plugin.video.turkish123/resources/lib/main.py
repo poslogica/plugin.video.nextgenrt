@@ -422,8 +422,26 @@ def list_newest():
         xbmcplugin.endOfDirectory(HANDLE, succeeded=False)
         return
 
-    log('Newest: %d episodes from %d channels' % (len(episodes), len(channels)))
-    for video in episodes[:60]:
+    # Date order alone fills the screen with one channel that just bulk-uploaded
+    # a whole season ("The Scorpion 69, 68, 67..."). Take a couple of episodes per
+    # channel first so the list shows variety, then append the remainder.
+    per_channel = 2
+    counts = {}
+    varied = []
+    remainder = []
+    for video in episodes:
+        owner = video.get('channel') or ''
+        if counts.get(owner, 0) < per_channel:
+            counts[owner] = counts.get(owner, 0) + 1
+            varied.append(video)
+        else:
+            remainder.append(video)
+
+    mixed = varied + remainder
+    log('Newest: %d episodes from %d channels (%d after variety pass)'
+        % (len(episodes), len(channels), len(varied)))
+
+    for video in mixed[:60]:
         _add_video(video, video.get('channel') or 'Turkish series')
 
     xbmcplugin.setContent(HANDLE, 'episodes')
