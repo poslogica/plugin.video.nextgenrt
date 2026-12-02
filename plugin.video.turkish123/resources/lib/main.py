@@ -457,7 +457,7 @@ def best_thumb(snippet):
 
 
 BATCH_URL = 'https://www.googleapis.com/batch/youtube/v3'
-BATCH_CHUNK = 50          # Google accepts up to 100; 50 keeps bodies modest
+BATCH_CHUNK = 12          # big batches truncate: 40 parts ~3MB broke parsing
 
 
 def _parse_batch_response(raw):
@@ -1220,8 +1220,11 @@ def crawl_playlist_shows():
 
     # One batch round trip for every channel instead of one call per channel.
     started = time.time()
+    fields = ('items(id,snippet(title,thumbnails),contentDetails/itemCount),'
+              'nextPageToken')
     payloads = api_batch([('playlists',
                            {'part': 'snippet,contentDetails',
+                            'fields': fields,
                             'channelId': cid, 'maxResults': 50})
                           for cid, _ in each])
 
