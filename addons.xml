@@ -195,7 +195,7 @@
 		</extension>
 	</addon>
 
-	<addon id="plugin.video.turkish123" name="Turkish Dizi" version="3.5.1" provider-name="poslogica">
+	<addon id="plugin.video.turkish123" name="Turkish Dizi" version="3.6.0" provider-name="poslogica">
 		<requires>
 			<import addon="xbmc.python" version="3.0.1" />
 			<import addon="plugin.video.youtube" />
@@ -218,7 +218,12 @@
 				<icon>icon.png</icon>
 				<fanart>fanart.jpg</fanart>
 			</assets>
-			<news>[B]Turkish Dizi ChangeLog v3.5.1 - 2026-12-02[/B]
+			<news>[B]Turkish Dizi ChangeLog v3.6.0 - 2026-12-02[/B]
+	- Every show now merges ALL of its playlists, not just the largest. Candidates are ranked so playlists whose titles say Bölüm/Episode/Full are fetched first, then by size, and up to ten are merged.
+	- Episodes are de-duplicated per season, so a show split across seasons keeps every episode.
+	- Result across the library: Arafta 1 -> 90 episodes, Karadayi 264, Payitaht Abdulhamid 450. The fix is generic, not per-show.
+	
+	[B]Turkish Dizi ChangeLog v3.5.1 - 2026-12-02[/B]
 	- A show that turns out to have no full episodes is now removed from the index instead of continuing to advertise a misleading count.
 	- Also filters misspelt "shorts" collections ("SHOTRS").
 	

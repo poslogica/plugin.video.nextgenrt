@@ -1248,6 +1248,22 @@ def configured_channels():
     return cached_discovery()
 
 
+EPISODE_WORDS = re.compile(r'b[oö]l[üu]m|episode|full|tam b[oö]l[üu]m', re.IGNORECASE)
+
+
+def order_candidates(pool):
+    """Rank a show's playlists: real episode collections first, then by size.
+
+    A show can be split over many playlists ("ARAFTA", "Arafta S1", "Arafta S2",
+    plus teaser/shots collections). Titles that say Bölüm/Episode/Full are far
+    more likely to hold episodes, so they are fetched first; teaser playlists are
+    often the largest, which is why size alone is the wrong signal.
+    """
+    return sorted(pool, key=lambda item: (
+        0 if EPISODE_WORDS.search(item.get('title') or '') else 1,
+        -(item.get('count') or 0)))
+
+
 def crawl_playlist_shows():
     """Build the show index from channels' playlists (needs an API key).
 
@@ -1316,6 +1332,7 @@ def crawl_playlist_shows():
                 'count': playlist['count'],
                 'thumb': playlist.get('thumb') or '',
                 'channel': channel_name,
+                'title': playlist['title'],
             }
             existing = shows.get(key)
             if not existing:
@@ -1327,16 +1344,15 @@ def crawl_playlist_shows():
             # Several playlists can map to one show ("ARAFTA" teaser playlist,
             # "Arafta S1", "Arafta S2"). Keep the largest as the primary and
             # remember the rest so episode listing can fall back to a better one.
-            candidates = existing.setdefault('candidates', [existing['playlist']])
-            if playlist['id'] not in candidates:
-                candidates.append(playlist['id'])
-            # remember how big each candidate is, largest first
-            sizes = existing.setdefault('sizes', {})
-            sizes[playlist['id']] = playlist['count']
-            sizes[existing['playlist']] = max(sizes.get(existing['playlist'], 0),
-                                              existing.get('count', 0))
-            existing['candidates'] = sorted(
-                candidates, key=lambda pid: -sizes.get(pid, 0))
+            pool = existing.setdefault('pool', [
+                {'id': existing['playlist'],
+                 'count': existing.get('count', 0),
+                 'title': existing.get('title') or entry['title']}])
+            if not any(item['id'] == playlist['id'] for item in pool):
+                pool.append({'id': playlist['id'],
+                             'count': playlist['count'],
+                             'title': playlist['title']})
+            existing['pool'] = order_candidates(pool)
             if playlist['count'] > existing.get('count', 0):
                 existing.update(entry)
     log('API index: %d playlists from %d channels' % (len(shows), len(each)))
@@ -1484,23 +1500,23 @@ def show_episodes(key):
         # Several playlists can map to one show ("ARAFTA" teasers, "Arafta S1",
         # "Arafta S2"). Try up to three and keep whichever holds the most real
         # episodes, then stop early once one looks convincing.
-        candidates = bucket.get('candidates') or [bucket['playlist']]
-        # largest playlists first: a "Full Episodes" collection is big, while a
-        # teaser playlist is big too - the episode count decides below
-        candidates = candidates[:6]
+        pool = bucket.get('pool') or [
+            {'id': bucket['playlist'], 'count': bucket.get('count', 0),
+             'title': bucket.get('title') or ''}]
+        pool = order_candidates(pool)[:10]
+
         gathered = []
-        best_playlist = bucket['playlist']
+        best_playlist = pool[0]['id'] if pool else bucket['playlist']
+        used = 0
 
-        for candidate in candidates:
-            found = _episodes_from_playlist(candidate, bucket)
-            if len(found) > len(gathered):
-                best_playlist = candidate
+        for item in pool:
+            found = _episodes_from_playlist(item['id'], bucket)
+            if found:
+                used += 1
             gathered.extend(found)
-            # stop once a playlist looks like a real episode collection
-            if len(found) >= 5:
-                break
 
-        log('%s: gathered %d episodes from candidates' % (bucket['name'], len(gathered)))
+        log('%s: merged %d episodes from %d/%d candidate playlists'
+            % (bucket['name'], len(gathered), used, len(pool)))
         episodes = dedupe_episodes(gathered)
 
         if not episodes:
