@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<addon id="plugin.video.turkish123" name="Turkish Dizi" version="2.0.0" provider-name="poslogica">
+<addon id="plugin.video.turkish123" name="Turkish Dizi" version="2.1.0" provider-name="poslogica">
 	<requires>
 		<import addon="xbmc.python" version="3.0.1" />
 		<import addon="plugin.video.youtube" />
@@ -22,7 +22,11 @@ Users are responsible for ensuring their use complies with the relevant terms of
 			<icon>icon.png</icon>
 			<fanart>fanart.jpg</fanart>
 		</assets>
-		<news>[B]Turkish Dizi ChangeLog v2.0.0 - 2026-12-02[/B]
+		<news>[B]Turkish Dizi ChangeLog v2.1.0 - 2026-12-02[/B]
+- NEW: "English Subtitled (search)" - finds full episodes with the English translation burned in, across channels that publish them (World of Turkish Series, etc.)
+- Official broadcaster channels are still listed under Series (A-Z) and Latest Episodes (Turkish audio)
+
+[B]Turkish Dizi ChangeLog v2.0.0 - 2026-12-02[/B]
 - SOURCE CHANGE: now reads the broadcasters' official YouTube channels instead of theturkish123.com
 - Browse 14 series A-Z, jump to the newest episodes, or search by series name
 - Playback is handed to the YouTube add-on (plugin.video.youtube)

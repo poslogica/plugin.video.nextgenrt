@@ -41,11 +41,11 @@ import xbmcaddon
 
 if sys.version_info.major >= 3:
     from urllib.request import urlopen, Request
-    from urllib.parse import parse_qs, urlencode
+    from urllib.parse import parse_qs, urlencode, quote_plus
     from concurrent.futures import ThreadPoolExecutor
 else:  # pragma: no cover - Kodi 18 and older
     from urllib2 import urlopen, Request
-    from urllib import urlencode
+    from urllib import urlencode, quote_plus
     from urlparse import parse_qs
     ThreadPoolExecutor = None
 
@@ -122,6 +122,105 @@ def is_full_episode(title):
 def episode_number(title):
     match = FULL_EPISODE.match(title.strip())
     return int(match.group('num')) if match else None
+
+
+# ---------------------------------------------------------------------------
+# English-subtitled search
+# ---------------------------------------------------------------------------
+# The official broadcaster channels carry no English, but other channels publish
+# full episodes with the translation burned in and say so in the title, e.g.
+# "Family Episode 73 (English Subtitles)" (World of Turkish Series, 3.3M subs)
+# or "UZAK SEHIR EPISODE 44 FULL WITH ENGLISH SUB". Those have no `en` caption
+# track - the English is hardsubbed into the picture - so the title is the only
+# signal, and it is a reliable one for these uploads.
+ENGLISH_MARK = re.compile(r'english\s*(?:subtitles?|subs?|sub\b)', re.IGNORECASE)
+_SEARCH_URL = 'https://www.youtube.com/results?search_query='
+_VIDEO_BLOCK = re.compile(r'"videoRenderer":\{(.*?)"ownerText"', re.DOTALL)
+_SEARCH_ID = re.compile(r'"videoId":"([\w-]{11})"')
+_SEARCH_TITLE = re.compile(r'"title":\{"runs":\[\{"text":"([^"]+)"')
+
+
+def is_english_episode(title):
+    """True for a YouTube result that is an English-subtitled full episode."""
+    if not title or not ENGLISH_MARK.search(title):
+        return False
+    if NOT_EPISODE.search(title):
+        return False
+    # scene clips on these channels carry a long descriptive prefix
+    return len(title) <= 110
+
+
+def english_episode_number(title):
+    match = re.search(r'episode\s*(\d+)', title, re.IGNORECASE)
+    if match:
+        return int(match.group(1))
+    match = re.search(r'(\d+)\s*\.?\s*b[oö]l[üu]m', title, re.IGNORECASE)
+    return int(match.group(1)) if match else None
+
+
+def search_youtube(query, limit=30):
+    """Return [{id,title}] for a YouTube web search."""
+    html = fetch_text(_SEARCH_URL + quote_plus(query))
+    if not html:
+        return []
+
+    results = []
+    seen = set()
+    for block in _VIDEO_BLOCK.findall(html):
+        video = _SEARCH_ID.search(block)
+        title = _SEARCH_TITLE.search(block)
+        if not video or not title:
+            continue
+        if video.group(1) in seen:
+            continue
+        seen.add(video.group(1))
+        results.append({'id': video.group(1),
+                        'title': _plain(title.group(1).encode()
+                                        .decode('unicode_escape', 'ignore')
+                                        if '\\u' in title.group(1)
+                                        else title.group(1))})
+        if len(results) >= limit:
+            break
+    return results
+
+
+def list_english(query=None):
+    """Search YouTube for English-subtitled episodes of a series."""
+    if query is None:
+        keyboard = xbmc.Keyboard('', 'Series name (English subtitled)')
+        keyboard.doModal()
+        if not keyboard.isConfirmed():
+            return
+        query = keyboard.getText()
+
+    query = (query or '').strip()
+    if not query:
+        return
+
+    log('English search: %r' % query)
+    found = search_youtube('%s English Subtitles full episode' % query)
+
+    episodes = []
+    for video in found:
+        if not is_english_episode(video['title']):
+            continue
+        video['number'] = english_episode_number(video['title'])
+        episodes.append(video)
+
+    # also accept a bare "Family Episode 73 (English Subtitles)" style result
+    episodes.sort(key=lambda v: (v['number'] is None, v['number'] or 0))
+
+    if not episodes:
+        notify('No English-subtitled episodes found for "%s".' % query)
+        xbmcplugin.endOfDirectory(HANDLE, succeeded=False)
+        return
+
+    log('English results: %d' % len(episodes))
+    for video in episodes:
+        _add_video(video, query, english=True)
+
+    xbmcplugin.setContent(HANDLE, 'episodes')
+    xbmcplugin.endOfDirectory(HANDLE)
 
 
 # ---------------------------------------------------------------------------
@@ -264,7 +363,7 @@ def fetch_many(series):
 # Directory building
 # ---------------------------------------------------------------------------
 
-def _add_video(video, series_name):
+def _add_video(video, series_name, english=False):
     title = video['title']
     number = video.get('number')
 
@@ -275,8 +374,11 @@ def _add_video(video, series_name):
         'fanart': ADDON_PATH + '/fanart.jpg',
         'poster': 'https://i.ytimg.com/vi/%s/hqdefault.jpg' % video['id'],
     })
+    note = ('English subtitles are burned into the video.'
+            if english else
+            'Turkish audio - the official channel carries no English subtitles.')
     apply_info(list_item, title=title,
-               plot='%s\n\nTurkish audio - no English subtitles.' % series_name,
+               plot='%s\n\n%s' % (series_name, note),
                episode=number)
     list_item.setProperty('IsPlayable', 'true')
 
@@ -405,9 +507,10 @@ def play_video(video_id):
 
 def show_root():
     entries = [
-        (32010, 'Search', build_url(action='search')),
+        (32010, 'Search (series A-Z)', build_url(action='search')),
         (32011, 'Latest Episodes', build_url(action='latest')),
         (32012, 'Series (A-Z)', build_url(action='series')),
+        (32013, 'English Subtitled (search)', build_url(action='english')),
     ]
 
     for string_id, fallback, url in entries:
@@ -445,6 +548,8 @@ def run():
             list_series()
         elif action == 'search':
             search_series(params.get('query'))
+        elif action == 'english':
+            list_english(params.get('query'))
         else:
             show_root()
     except Exception as exc:
