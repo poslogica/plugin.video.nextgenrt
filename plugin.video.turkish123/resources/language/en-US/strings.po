@@ -8,21 +8,17 @@ msgid "Turkish Dizi"
 msgstr ""
 
 msgctxt "Addon Description"
-msgid "Turkish TV series from the broadcasters' official YouTube channels."
+msgid "Turkish TV series discovered live from YouTube."
 msgstr ""
 
 msgctxt "#32010"
-msgid "Search"
+msgid "Browse Turkish Shows"
 msgstr ""
 
 msgctxt "#32011"
-msgid "Latest Episodes"
+msgid "Search"
 msgstr ""
 
 msgctxt "#32012"
-msgid "Series (A-Z)"
-msgstr ""
-
-msgctxt "#32013"
-msgid "English Subtitled (search)"
+msgid "Newest Episodes"
 msgstr ""

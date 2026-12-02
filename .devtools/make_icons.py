@@ -152,8 +152,8 @@ def icon_turkish123():
                (cx + r * 0.95, cy)], fill=WHITE)
     centred(d, (0, 318, ICON, 396), 'TURKISH DIZI',
             fit_font(d, 'TURKISH DIZI', SANS_BOLD, 52, ICON - 60), WHITE)
-    centred(d, (0, 396, ICON, 442), 'OFFICIAL CHANNELS',
-            fit_font(d, 'OFFICIAL CHANNELS', SANS_BOLD, 26, ICON - 90),
+    centred(d, (0, 396, ICON, 442), 'TURKISH SERIES',
+            fit_font(d, 'TURKISH SERIES', SANS_BOLD, 26, ICON - 90),
             (255, 208, 208))
     return im
 
@@ -204,7 +204,7 @@ TARGETS = [
                           RT_GREEN, WHITE)),
     ('plugin.video.turkish123', icon_turkish123,
      lambda: fanart_plain((176, 32, 43), 'TURKISH DIZI',
-                          'TURKISH SERIES FROM OFFICIAL YOUTUBE CHANNELS',
+                          'TURKISH SERIES DISCOVERED ON YOUTUBE',
                           WHITE, WHITE)),
     ('plugin.video.nextgenpresstv', icon_presstv,
      lambda: fanart_plain(NAVY, 'PRESSTV', 'DOCUMENTARIES & LIVE', TEAL, TEAL)),

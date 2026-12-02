@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<addon id="plugin.video.turkish123" name="Turkish Dizi" version="2.1.0" provider-name="poslogica">
+<addon id="plugin.video.turkish123" name="Turkish Dizi" version="3.0.0" provider-name="poslogica">
 	<requires>
 		<import addon="xbmc.python" version="3.0.1" />
 		<import addon="plugin.video.youtube" />
@@ -9,7 +9,7 @@
 	</extension>
 	<extension point="xbmc.addon.metadata">
 		<summary lang="en">Turkish Dizi</summary>
-		<description lang="en">Browse Turkish TV series and play their full episodes from the broadcasters' official YouTube channels. Search by series name, list A-Z, or jump straight to the newest episodes. Episodes are Turkish audio; the official channels do not publish English subtitles.</description>
+		<description lang="en">Browse Turkish TV series on YouTube. Everything is discovered live from YouTube search, so nothing is limited to one broadcaster or channel: browse a wide list of Turkish series channels, search for any show by name, or jump straight to the newest episodes across them all. Channels that publish episodes with English subtitles or English dubbing are included alongside the official Turkish broadcaster channels.</description>
 		<disclaimer lang="en">This add-on is not affiliated with any Turkish broadcaster or with YouTube.
 It only browses publicly available content on the broadcasters' own official YouTube channels and hands playback to the YouTube add-on.
 Users are responsible for ensuring their use complies with the relevant terms of service and local regulations.</disclaimer>
@@ -22,7 +22,12 @@ Users are responsible for ensuring their use complies with the relevant terms of
 			<icon>icon.png</icon>
 			<fanart>fanart.jpg</fanart>
 		</assets>
-		<news>[B]Turkish Dizi ChangeLog v2.1.0 - 2026-12-02[/B]
+		<news>[B]Turkish Dizi ChangeLog v3.0.0 - 2026-12-02[/B]
+- DYNAMIC: no hard-coded channel list any more. Browse and search build their results from live YouTube searches, so the catalogue reflects whatever Turkish series channels exist.
+- NEW: "Newest Episodes" aggregates recent episodes across ~30 discovered channels
+- Accepts both naming styles (Bölüm and "Episode N (English Subtitles)"), so English-subtitled and English-dubbed channels appear alongside the Turkish broadcasters
+
+[B]Turkish Dizi ChangeLog v2.1.0 - 2026-12-02[/B]
 - NEW: "English Subtitled (search)" - finds full episodes with the English translation burned in, across channels that publish them (World of Turkish Series, etc.)
 - Official broadcaster channels are still listed under Series (A-Z) and Latest Episodes (Turkish audio)
 
