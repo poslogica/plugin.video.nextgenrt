@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<addon id="plugin.video.turkish123" name="Turkish Dizi" version="3.4.0" provider-name="poslogica">
+<addon id="plugin.video.turkish123" name="Turkish Dizi" version="3.4.1" provider-name="poslogica">
 	<requires>
 		<import addon="xbmc.python" version="3.0.1" />
 		<import addon="plugin.video.youtube" />
@@ -22,7 +22,10 @@ Users are responsible for ensuring their use complies with the relevant terms of
 			<icon>icon.png</icon>
 			<fanart>fanart.jpg</fanart>
 		</assets>
-		<news>[B]Turkish Dizi ChangeLog v3.4.0 - 2026-12-02[/B]
+		<news>[B]Turkish Dizi ChangeLog v3.4.1 - 2026-12-02[/B]
+- Foreign-language dubs are excluded from the index (Farsi/دوبله, Urdu, Hindi, Polish/lektor, German, Spanish, Portuguese, Russian and similar). These are Turkish shows re-voiced into another language, not what this add-on is for.
+
+[B]Turkish Dizi ChangeLog v3.4.0 - 2026-12-02[/B]
 - Only full episodes are listed. Items without an episode number are dropped, and a playlist that contains no numbered episodes at all (scene clips / reels) is flagged and hidden from future indexes. Example: a 521-item "Kuma" clip collection is now recognised as clips (0 episodes) while "Payitaht Abdulhamid" is 450/450.
 - Recognises "Bölüm 12" as well as "12. Bölüm", and "#6" style numbering.
 - Titles are tidied: "E75 - Uzak Şehir", "E01 · Abdülhamid", or just "E01" when the row adds nothing - the show name is dropped inside its own folder and hashtags/suffixes removed.

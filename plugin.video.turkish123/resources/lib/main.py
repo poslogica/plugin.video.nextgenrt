@@ -356,6 +356,15 @@ PLAYLIST_NOISE = re.compile(
     r'|#\w+',
     re.IGNORECASE)
 
+# Non-Turkish dub/lektor playlists: these are Turkish shows re-voiced into
+# another language, which is not what this add-on is for.
+FOREIGN_MARK = re.compile(
+    r'farsi|\u062f\u0648\u0628\u0644\u0647|urdu|hindi|arabic|\u0639\u0631\u0628\u064a'
+    r'|polski|polskie|lektor|napisy|pl\b|deutsch|german|espa\u00f1ol|latino|latin'
+    r'|portugu|italian|italiano|\u0440\u0443\u0441\u0441\u043a|russk|sub indo'
+    r'|indonesia|bahasa|viet|thai|\u4e2d\u6587|\ud55c\uad6d|t\u00fcrk\u00e7e dublaj',
+    re.IGNORECASE)
+
 # playlist names that are not a show at all
 GENERIC_NAMES = {'all', 'best', 'top', 'mixed', 'trending', 'latest', 'watch',
                  'videos', 'playlist', 'new', 'popular'}
@@ -1247,7 +1256,7 @@ def crawl_playlist_shows():
     for (cid, channel_name), playlists in zip(each, batches):
         for playlist in playlists:
             display = clean_playlist_title(playlist['title'])
-            if NOT_A_SHOW.search(display):
+            if NOT_A_SHOW.search(display) or FOREIGN_MARK.search(playlist['title']):
                 continue
             if display.lower().strip(' .!') in GENERIC_NAMES:
                 continue
