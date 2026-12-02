@@ -156,8 +156,10 @@ def open_member(addon_id):
     log('Opening %s' % target)
 
     # ActivateWindow replaces this directory with the target's; Back returns here.
+    # The path MUST be quoted: unquoted it resolves to an empty directory. The
+    # skin's own entries are written as ActivateWindow(Videos,"plugin://...",return).
     # The ,return flag is what makes Back come back to the hub rather than Home.
-    xbmc.executebuiltin('ActivateWindow(Videos,%s,return)' % target)
+    xbmc.executebuiltin('ActivateWindow(Videos,"%s",return)' % target)
 
     # Nothing gets resolved, so close this listing cleanly.
     xbmcplugin.endOfDirectory(HANDLE, succeeded=True, cacheToDisc=False)
