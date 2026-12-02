@@ -189,6 +189,30 @@ def _plain(value):
 # Episode detection
 # ---------------------------------------------------------------------------
 
+MONTH_AFTER = re.compile(
+    r"^\s*['\u2019]?\s*(?:ocak|şubat|subat|mart|nisan|mayıs|mayis|haziran"
+    r"|temmuz|ağustos|agustos|eylül|eylul|ekim|kasım|kasim|aralık|aralik"
+    r"|january|february|march|april|may|june|july|august|september|october"
+    r"|november|december)\b",
+    re.IGNORECASE)
+
+
+def _clip_shaped(prefix):
+    """True when the text before the episode marker looks like a scene title.
+
+    "Kuruluş Osman |" is a show name plus a trailing separator and is fine, but
+    "ARAFTA — Gelecekteki karım | İlk " is a whole sentence, so the row is a
+    scene clip that merely mentions an episode.
+    """
+    core = prefix.rstrip(' -–:|')
+    for separator in ('|', '—', '–'):
+        if separator in core:
+            return True
+    if ' - ' in core:
+        return True
+    return len(core) > 40
+
+
 BOLUM_FIRST = re.compile(r'^(?P<pre>.*?)\bb[oö]l[üu]m\s*(?P<num>\d+)\b(?P<post>.*)$',
                          re.IGNORECASE)
 
@@ -206,13 +230,18 @@ def _turkish_episode(title):
             # "Bölüm 12 - Uzak Şehir": the show name follows the marker
             tail = _clean_show_name(alt.group('post').strip(' -–:|'))
             return (int(alt.group('num')), tail) if tail else None
-        if ' - ' in prefix or len(prefix) > 40:
+        if _clip_shaped(prefix):
+            return None
+        # "İlk Bölüm 21 Kasım'da" is a launch date, not episode 21
+        if MONTH_AFTER.match(alt.group('post')):
             return None
         return int(alt.group('num')), (_clean_show_name(prefix) or prefix)
     prefix = match.group('pre').strip()
-    if not prefix or ' - ' in prefix or '–' in prefix or len(prefix) > 40:
+    if not prefix or _clip_shaped(prefix):
         return None
-    tail = match.group('post').strip()
+    # A trailing "| Tam Bölüm | Yeni Diziler 2025" is channel noise, but a tail
+    # that continues the sentence means this is a scene clip, not an episode.
+    tail = re.split(r'\s*\|\s*', match.group('post').strip())[0].strip()
     if tail and not tail.startswith('(') and not tail.startswith('['):
         return None
 
@@ -250,7 +279,7 @@ def _english_episode(title):
         return None
 
     prefix = title[:match.start()].strip(' -–:|,')
-    if not prefix or len(prefix) > 30:
+    if not prefix or _clip_shaped(prefix) or len(prefix) > 30:
         return None
 
     show = _clean_show_name(prefix)
@@ -352,6 +381,7 @@ PLAYLIST_NOISE = re.compile(
     r'|\b\d+\.?\s*sezon\b.*$'
     r'|\bsezon\s*\d+\b.*$'
     r'|\bseason\s*\d+\b.*$'
+    r'|\s\bS\d{1,2}\b.*$'
     r'|\bb[oö]l[üu]mler\b.*$'
     r'|#\w+',
     re.IGNORECASE)
@@ -788,6 +818,9 @@ def episode_label(number, title, show_name=None):
                          cleaned, flags=re.IGNORECASE)
         cleaned = re.sub(r'\s*#0*%d\s*$' % number, ' ', cleaned)
 
+    # season text is redundant once the label carries "S2E01"
+    cleaned = re.sub(r'\b(?:season|sezon)\s*\d+\b|\b\d+\.?\s*(?:sezon|season)\b'
+                     r'|\bS\d{1,2}\b', ' ', cleaned, flags=re.IGNORECASE)
     cleaned = _HASHTAG.sub(' ', cleaned)
     cleaned = _SUBS_TAIL.sub(' ', cleaned)
     cleaned = re.split(r'\s*\|\s*', cleaned)[0]
@@ -823,7 +856,11 @@ def _add_video(video, channel_name, show_name=None):
     thumb = (video.get('thumb')
              or 'https://i.ytimg.com/vi/%s/hqdefault.jpg' % video['id'])
 
-    list_item = xbmcgui.ListItem(label=episode_label(number, title, show_name))
+    season = season_from(title)
+    label = episode_label(number, title, show_name)
+    if season is not None and number is not None and label.startswith('E'):
+        label = 'S%d%s' % (season, label)
+    list_item = xbmcgui.ListItem(label=label)
     list_item.setArt({'thumb': thumb, 'poster': thumb,
                       'icon': ADDON_PATH + '/icon.png',
                       'fanart': ADDON_PATH + '/fanart.jpg'})
@@ -1141,13 +1178,15 @@ def deepen_show(key, bucket):
 
 
 def dedupe_episodes(episodes):
-    """One entry per episode number, preferring English subs then richer titles.
+    """One entry per (season, episode), preferring English subs.
 
     Several channels upload the same episode, so a raw merge shows "1, 1, 1".
+    The season is part of the key, otherwise merging season playlists loses
+    every S1E01 behind S2E01.
     """
     by_number = {}
     for episode in episodes:
-        number = episode.get('number')
+        number = (episode.get('season'), episode.get('number'))
         current = by_number.get(number)
         if current is None:
             by_number[number] = episode
@@ -1157,7 +1196,8 @@ def dedupe_episodes(episodes):
         if better > worse:
             by_number[number] = episode
 
-    return [by_number[n] for n in sorted(by_number)]
+    return [by_number[n] for n in sorted(
+        by_number, key=lambda k: (k[0] is None, k[0] or 0, k[1] or 0))]
 
 
 CHANNEL_CACHE_TTL = 24 * 60 * 60      # the channel set changes slowly
@@ -1270,17 +1310,34 @@ def crawl_playlist_shows():
             key = show_key(display)
             if not key:
                 continue
-            existing = shows.get(key)
-            # keep the playlist with the most episodes
-            if existing and existing.get('count', 0) >= playlist['count']:
-                continue
-            shows[key] = {
-                'name': display,
+            entry = {
                 'playlist': playlist['id'],
                 'count': playlist['count'],
                 'thumb': playlist.get('thumb') or '',
                 'channel': channel_name,
             }
+            existing = shows.get(key)
+            if not existing:
+                entry['name'] = display
+                entry['candidates'] = [entry['playlist']]
+                shows[key] = entry
+                continue
+
+            # Several playlists can map to one show ("ARAFTA" teaser playlist,
+            # "Arafta S1", "Arafta S2"). Keep the largest as the primary and
+            # remember the rest so episode listing can fall back to a better one.
+            candidates = existing.setdefault('candidates', [existing['playlist']])
+            if playlist['id'] not in candidates:
+                candidates.append(playlist['id'])
+            # remember how big each candidate is, largest first
+            sizes = existing.setdefault('sizes', {})
+            sizes[playlist['id']] = playlist['count']
+            sizes[existing['playlist']] = max(sizes.get(existing['playlist'], 0),
+                                              existing.get('count', 0))
+            existing['candidates'] = sorted(
+                candidates, key=lambda pid: -sizes.get(pid, 0))
+            if playlist['count'] > existing.get('count', 0):
+                existing.update(entry)
     log('API index: %d playlists from %d channels' % (len(shows), len(each)))
     return shows
 
@@ -1391,6 +1448,28 @@ def mark_clip_playlist(playlist_id):
         log('Could not save clip list: %s' % exc, xbmc.LOGWARNING)
 
 
+def _episodes_from_playlist(playlist_id, bucket):
+    """Full episodes of one playlist (numbered items only)."""
+    episodes = []
+    for video in cached_episodes(playlist_id):
+        parsed = parse_episode(video['title'])
+        # A playlist of scene clips has no episode numbers at all; those rows
+        # must not be presented as episodes.
+        if not parsed:
+            continue
+        episodes.append({
+            'id': video['id'],
+            'title': video['title'],
+            'thumb': video.get('thumb') or '',
+            'number': parsed['number'],
+            'season': season_from(video['title']),
+            'english': parsed['english'],
+            'channel': bucket.get('channel') or bucket['name'],
+            'published': video.get('published', ''),
+        })
+    return episodes
+
+
 def show_episodes(key):
     shows = load_index()
     bucket = shows.get(key)
@@ -1401,43 +1480,57 @@ def show_episodes(key):
         return
 
     if bucket.get('playlist'):
-        videos = cached_episodes(bucket['playlist'])
-        episodes = []
-        for video in videos:
-            parsed = parse_episode(video['title'])
-            # A playlist of scene clips has no episode numbers at all; those
-            # rows must not be presented as episodes.
-            if not parsed:
-                continue
-            episodes.append({
-                'id': video['id'],
-                'title': video['title'],
-                'thumb': video.get('thumb') or '',
-                'number': parsed['number'],
-                'english': parsed['english'],
-                'channel': bucket.get('channel') or bucket['name'],
-                'published': video.get('published', ''),
-            })
+        # Several playlists can map to one show ("ARAFTA" teasers, "Arafta S1",
+        # "Arafta S2"). Try up to three and keep whichever holds the most real
+        # episodes, then stop early once one looks convincing.
+        candidates = bucket.get('candidates') or [bucket['playlist']]
+        # largest playlists first: a "Full Episodes" collection is big, while a
+        # teaser playlist is big too - the episode count decides below
+        candidates = candidates[:6]
+        gathered = []
+        best_playlist = bucket['playlist']
 
-        if not episodes and videos:
-            # the whole playlist is clips/reels - hide it in future indexes
-            mark_clip_playlist(bucket['playlist'])
+        for candidate in candidates:
+            found = _episodes_from_playlist(candidate, bucket)
+            if len(found) > len(gathered):
+                best_playlist = candidate
+            gathered.extend(found)
+            # stop once a playlist looks like a real episode collection
+            if len(found) >= 5:
+                break
+
+        log('%s: gathered %d episodes from candidates' % (bucket['name'], len(gathered)))
+        episodes = dedupe_episodes(gathered)
+
+        if not episodes:
+            mark_clip_playlist(best_playlist)
             notify('No full episodes in this playlist.')
             xbmcplugin.endOfDirectory(HANDLE, succeeded=False)
             return
 
-        log('%s: %d of %d items are full episodes'
-            % (bucket['name'], len(episodes), len(videos)))
-        bucket['episodes'] = dedupe_episodes(episodes)
+        bucket['episodes'] = episodes
+        bucket['playlist'] = best_playlist
+
+        # The playlist's itemCount counts clips too, so the label could claim
+        # "201 episodes" when there are 1. Store the real count once known.
+        if bucket.get('count') != len(episodes):
+            log('%s: %s items -> %d full episodes (count updated)'
+                % (bucket['name'], bucket.get('count'), len(episodes)))
+            bucket['count'] = len(episodes)
+            stored = load_index()
+            if key in stored:
+                stored[key]['count'] = len(episodes)
+                stored[key]['playlist'] = best_playlist
+                _write_cache(stored)
     else:
         try:
             deepen_show(key, bucket)
         except Exception as exc:
             log('Deepen failed: %s' % exc, xbmc.LOGWARNING)
 
-    episodes = bucket['episodes']
-    log('%s -> %d episodes' % (bucket['name'], len(episodes)))
+        episodes = bucket['episodes']
 
+    log('%s -> %d episodes' % (bucket['name'], len(episodes)))
     for video in episodes:
         _add_video(video, video.get('channel') or bucket['name'], bucket['name'])
 
