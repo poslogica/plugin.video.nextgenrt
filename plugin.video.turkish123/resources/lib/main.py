@@ -418,6 +418,87 @@ def best_thumb(snippet):
     return ''
 
 
+BATCH_URL = 'https://www.googleapis.com/batch/youtube/v3'
+BATCH_CHUNK = 50          # Google accepts up to 100; 50 keeps bodies modest
+
+
+def _parse_batch_response(raw):
+    """Split a multipart batch response into ordered JSON payloads."""
+    payloads = []
+    for part in re.split(r'--batch_[^\\r\\n]+', raw or ''):
+        status_at = part.find('HTTP/1.1')
+        if status_at < 0:
+            continue
+
+        status = re.search(r'HTTP/1\.1\s+(\d{3})', part[status_at:])
+        # The body starts after the *embedded* response's own blank line, not
+        # after the part headers - finding the first "\r\n\r\n" lands on the
+        # part header terminator and the JSON never gets seen.
+        line_end = part.find('\r\n', status_at)
+        body_at = part.find('\r\n\r\n', line_end if line_end >= 0 else status_at)
+        body = part[body_at + 4:].strip() if body_at >= 0 else ''
+
+        if status and status.group(1) == '200' and body.startswith('{'):
+            try:
+                payloads.append(json.loads(body))
+                continue
+            except ValueError:
+                log('Batch part was not valid JSON', xbmc.LOGWARNING)
+        payloads.append(None)
+    return payloads
+
+
+def api_batch(sub_requests):
+    """Run many API calls in a single HTTP round trip.
+
+    Quota is still charged per sub-request - Google bills by call, not by round
+    trip - but latency drops from one round trip each to one for the whole
+    batch, which is what makes a 40-channel crawl feel instant.
+    """
+    if not API_KEY or _API_FAILED['flag'] or not sub_requests:
+        return [None] * len(sub_requests)
+
+    results = []
+    for start in range(0, len(sub_requests), BATCH_CHUNK):
+        chunk = sub_requests[start:start + BATCH_CHUNK]
+        boundary = 'kodi_tdizi_%d' % int(time.time() * 1000)
+
+        parts = []
+        for index, (endpoint, params) in enumerate(chunk, start=1):
+            query = dict(params)
+            query['key'] = API_KEY
+            parts.append(
+                '--%s\r\nContent-Type: application/http\r\n'
+                'Content-ID: <item%d>\r\n\r\n'
+                'GET /youtube/v3/%s?%s HTTP/1.1\r\n\r\n'
+                % (boundary, index, endpoint, urlencode(query)))
+        body = ''.join(parts) + '--%s--\r\n' % boundary
+
+        try:
+            request = Request(
+                BATCH_URL, data=body.encode('utf-8'),
+                headers={'Content-Type': 'multipart/mixed; boundary=%s' % boundary,
+                         'User-Agent': USER_AGENT,
+                         'Content-Length': str(len(body.encode('utf-8')))})
+            response = urlopen(request, timeout=max(HTTP_TIMEOUT, 45))
+            raw = response.read().decode('utf-8', 'replace')
+        except HTTPError as exc:
+            log('Batch request failed (%s)' % exc.code, xbmc.LOGWARNING)
+            results.extend([None] * len(chunk))
+            continue
+        except Exception as exc:
+            log('Batch request error: %s' % exc, xbmc.LOGWARNING)
+            results.extend([None] * len(chunk))
+            continue
+
+        parsed = _parse_batch_response(raw)
+        if len(parsed) < len(chunk):
+            parsed.extend([None] * (len(chunk) - len(parsed)))
+        results.extend(parsed[:len(chunk)])
+
+    return results
+
+
 def api_playlists(channel_id):
     """Every playlist of a channel (1 unit)."""
     payload = api_get('playlists', part='snippet,contentDetails',
@@ -973,13 +1054,51 @@ def dedupe_episodes(episodes):
     return [by_number[n] for n in sorted(by_number)]
 
 
+CHANNEL_CACHE_TTL = 24 * 60 * 60      # the channel set changes slowly
+
+
+def _channel_cache_path():
+    folder = xbmcvfs.translatePath(
+        'special://profile/addon_data/%s/' % ADDON.getAddonInfo('id'))
+    if not xbmcvfs.exists(folder):
+        xbmcvfs.mkdirs(folder)
+    return folder + 'channels_cache.json'
+
+
+def cached_discovery(limit=40):
+    """Channel discovery, cached for a day (it is 6 full search pages)."""
+    try:
+        handle = xbmcvfs.File(_channel_cache_path())
+        raw = handle.read()
+        handle.close()
+        data = json.loads(raw)
+        if time.time() - data.get('time', 0) <= CHANNEL_CACHE_TTL:
+            channels = [tuple(pair) for pair in data.get('channels') or []]
+            if channels:
+                log('Channel cache hit (%d channels)' % len(channels))
+                return channels
+    except Exception:
+        pass
+
+    channels = discover_channels(limit=limit)
+    if channels:
+        try:
+            handle = xbmcvfs.File(_channel_cache_path(), 'w')
+            handle.write(json.dumps({'time': time.time(),
+                                     'channels': channels}).encode('utf-8'))
+            handle.close()
+        except Exception as exc:
+            log('Could not cache channels: %s' % exc, xbmc.LOGWARNING)
+    return channels
+
+
 def configured_channels():
     """Channels to crawl: the settings list, else free scraped discovery."""
     raw = (ADDON.getSetting('api_channels') or '').strip()
     if raw:
         ids = [part.strip() for part in re.split(r'[,\s]+', raw) if part.strip()]
         return [(cid, cid) for cid in ids]
-    return discover_channels(limit=40)
+    return cached_discovery()
 
 
 def crawl_playlist_shows():
@@ -993,21 +1112,38 @@ def crawl_playlist_shows():
     if not each:
         return {}
 
-    # With a bad key every call fails; probe once instead of firing 40 doomed
-    # requests. An empty-but-healthy channel does not trip this.
-    api_playlists(each[0][0])
-    if _API_FAILED['flag']:
+    # One batch round trip for every channel instead of one call per channel.
+    started = time.time()
+    payloads = api_batch([('playlists',
+                           {'part': 'snippet,contentDetails',
+                            'channelId': cid, 'maxResults': 50})
+                          for cid, _ in each])
+
+    if not any(payloads):
+        # batch unusable (bad key / API off) - try one direct call to confirm,
+        # then fall back to the scraper rather than failing 40 times
+        api_playlists(each[0][0])
         log('API unusable - falling back to the scraper', xbmc.LOGWARNING)
         return {}
 
-    def one(channel):
-        return api_playlists(channel[0])
+    log('Batched %d channel queries in %.2fs'
+        % (len(each), time.time() - started))
 
-    if ThreadPoolExecutor is not None:
-        with ThreadPoolExecutor(max_workers=8) as pool:
-            batches = list(pool.map(one, each))
-    else:
-        batches = [one(c) for c in each]
+    batches = []
+    for payload in payloads:
+        items = []
+        for item in (payload or {}).get('items') or []:
+            snippet = item.get('snippet') or {}
+            title = _plain(snippet.get('title'))
+            if not title or NOT_A_SHOW.search(title):
+                continue
+            items.append({
+                'id': item.get('id'),
+                'title': title,
+                'count': (item.get('contentDetails') or {}).get('itemCount') or 0,
+                'thumb': best_thumb(snippet),
+            })
+        batches.append(items)
 
     shows = {}
     for (cid, channel_name), playlists in zip(each, batches):
