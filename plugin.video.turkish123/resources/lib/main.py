@@ -366,6 +366,7 @@ except ValueError:
 NOT_A_SHOW = re.compile(
     r'promo|teaser|trailer|clip|short|highlight|best of|fragman|tan[ıi]t[ıi]m'
     r'|behind the scenes|scene|sahne|interview|compilation|music'
+    r'|shotrs|shortz'
     r'|\bözet\b|\bexclusive\b|\bbloopers?\b',
     re.IGNORECASE)
 
@@ -1504,6 +1505,12 @@ def show_episodes(key):
 
         if not episodes:
             mark_clip_playlist(best_playlist)
+            # drop it from the index so it stops advertising episodes it lacks
+            stored = load_index()
+            if key in stored:
+                stored.pop(key)
+                _write_cache(stored)
+                log('%s removed from the index (no full episodes)' % bucket['name'])
             notify('No full episodes in this playlist.')
             xbmcplugin.endOfDirectory(HANDLE, succeeded=False)
             return

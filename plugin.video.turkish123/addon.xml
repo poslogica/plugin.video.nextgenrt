@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<addon id="plugin.video.turkish123" name="Turkish Dizi" version="3.5.0" provider-name="poslogica">
+<addon id="plugin.video.turkish123" name="Turkish Dizi" version="3.5.1" provider-name="poslogica">
 	<requires>
 		<import addon="xbmc.python" version="3.0.1" />
 		<import addon="plugin.video.youtube" />
@@ -22,7 +22,11 @@ Users are responsible for ensuring their use complies with the relevant terms of
 			<icon>icon.png</icon>
 			<fanart>fanart.jpg</fanart>
 		</assets>
-		<news>[B]Turkish Dizi ChangeLog v3.5.0 - 2026-12-02[/B]
+		<news>[B]Turkish Dizi ChangeLog v3.5.1 - 2026-12-02[/B]
+- A show that turns out to have no full episodes is now removed from the index instead of continuing to advertise a misleading count.
+- Also filters misspelt "shorts" collections ("SHOTRS").
+
+[B]Turkish Dizi ChangeLog v3.5.0 - 2026-12-02[/B]
 - FIX: a show could claim "201 episodes" and then open with one row. The playlist item count includes teasers, so shows whose playlists were mostly clips collapsed. The count is now replaced with the real episode count as soon as a show is opened, and persisted.
 - NEW: a show can be spread over several playlists ("Arafta S1", "Arafta S2", "ARAFTA"). Up to six candidates are merged, so Arafta now lists 40 episodes instead of 1.
 - Episodes are de-duplicated per season, so S1E01 is not lost behind S2E01, and labels read "S2E07" when a season is known.
