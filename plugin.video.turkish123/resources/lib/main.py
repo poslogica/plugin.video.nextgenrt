@@ -198,17 +198,16 @@ MONTH_AFTER = re.compile(
 
 
 def _clip_shaped(prefix):
-    """True when the text before the episode marker looks like a scene title.
+    """True when the text before the episode marker reads like a scene title.
 
-    "Kuruluş Osman |" is a show name plus a trailing separator and is fine, but
-    "ARAFTA — Gelecekteki karım | İlk " is a whole sentence, so the row is a
-    scene clip that merely mentions an episode.
+    Separators alone are NOT a signal: real show names contain them
+    ("Sen Anlat Karadeniz | Lifeline - Episode 1", "Kertenkele | The Lizard").
+    An earlier version rejected any '|' and silently dropped 260 real episodes of
+    a series. What does mark a scene is a sentence with '!' or '?', or a very
+    long prefix.
     """
-    core = prefix.rstrip(' -–:|')
-    for separator in ('|', '—', '–'):
-        if separator in core:
-            return True
-    if ' - ' in core:
+    core = prefix.rstrip(' -–:|').strip()
+    if '!' in core or '?' in core:
         return True
     return len(core) > 40
 
@@ -1508,8 +1507,11 @@ def show_episodes(key):
         gathered = []
         best_playlist = pool[0]['id'] if pool else bucket['playlist']
         used = 0
+        fetched_items = 0
 
         for item in pool:
+            playlist_items = cached_episodes(item['id'])
+            fetched_items += len(playlist_items)
             found = _episodes_from_playlist(item['id'], bucket)
             if found:
                 used += 1
@@ -1518,6 +1520,13 @@ def show_episodes(key):
         log('%s: merged %d episodes from %d/%d candidate playlists'
             % (bucket['name'], len(gathered), used, len(pool)))
         episodes = dedupe_episodes(gathered)
+
+        if not episodes and not fetched_items:
+            # Nothing came back at all - the API failed, this is NOT a clips
+            # playlist. Never prune on this, or a transient error wipes the index.
+            notify('Could not load episodes from YouTube. Try again.')
+            xbmcplugin.endOfDirectory(HANDLE, succeeded=False)
+            return
 
         if not episodes:
             mark_clip_playlist(best_playlist)

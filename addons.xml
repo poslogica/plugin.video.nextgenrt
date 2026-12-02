@@ -195,7 +195,7 @@
 		</extension>
 	</addon>
 
-	<addon id="plugin.video.turkish123" name="Turkish Dizi" version="3.6.0" provider-name="poslogica">
+	<addon id="plugin.video.turkish123" name="Turkish Dizi" version="3.6.1" provider-name="poslogica">
 		<requires>
 			<import addon="xbmc.python" version="3.0.1" />
 			<import addon="plugin.video.youtube" />
@@ -218,7 +218,11 @@
 				<icon>icon.png</icon>
 				<fanart>fanart.jpg</fanart>
 			</assets>
-			<news>[B]Turkish Dizi ChangeLog v3.6.0 - 2026-12-02[/B]
+			<news>[B]Turkish Dizi ChangeLog v3.6.1 - 2026-12-02[/B]
+	- FIX (regression in 3.6.0): the clip filter rejected any title with a "|" before the episode marker, so series whose name contains one - "Sen Anlat Karadeniz | Lifeline", "Kertenkele | The Lizard" - lost all their episodes and were wrongly flagged as clip playlists. Separators are no longer a signal; only sentence markers ("!", "?") and over-long prefixes are.
+	- FIX: a show is only pruned when its playlists actually returned items. An empty fetch (API hiccup) now reports an error instead of deleting shows from the index.
+	
+	[B]Turkish Dizi ChangeLog v3.6.0 - 2026-12-02[/B]
 	- Every show now merges ALL of its playlists, not just the largest. Candidates are ranked so playlists whose titles say Bölüm/Episode/Full are fetched first, then by size, and up to ten are merged.
 	- Episodes are de-duplicated per season, so a show split across seasons keeps every episode.
 	- Result across the library: Arafta 1 -> 90 episodes, Karadayi 264, Payitaht Abdulhamid 450. The fix is generic, not per-show.
