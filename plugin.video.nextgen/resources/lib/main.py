@@ -50,6 +50,8 @@ MEMBERS = [
      'RT Doc documentary series'),
     ('plugin.video.nextgenpresstv', 'PressTV Documentaries',
      'PressTV documentaries and live'),
+    ('plugin.video.turkish123', 'Turkish123',
+     'Turkish TV series with English subtitles'),
 ]
 
 
