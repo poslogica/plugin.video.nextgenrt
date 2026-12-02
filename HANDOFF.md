@@ -6,8 +6,11 @@ working on branch **`improve_rt`** (tracks `origin/feat/improve_rt`).
 Scope requested by the user: **all addons in the repo**, with TV Series suspected broken.
 
 ## Status
-✅ **Audit complete and all four content addons fixed + verified against live upstreams (2026-12-02).**
+✅ **Audit complete, fixed, committed and pushed (`7307368` on `origin/feat/improve_rt`).**
+All four content addons fixed and verified against the live upstreams (2026-12-02).
 Version bumped 1.0.65 → **1.0.66**; `addons.xml` + `.md5` regenerated.
+⚠️ rtdoc.tv itself is currently down (HTTP 500 on all content pages), so film/episode
+*playback* is the one path that cannot be verified until RT fixes their backend.
 
 ## What changed
 - `plugin.video.nextgenrt/resources/lib/main.py` — RT News channels.
@@ -84,9 +87,10 @@ Version bumped 1.0.65 → **1.0.66**; `addons.xml` + `.md5` regenerated.
    *playback* cannot be verified end-to-end until RT fixes their backend. The
    addons now report this clearly instead of showing empty folders.
    Re-check with `.devtools/smoke_test.py`.
-2. Push `improve_rt` → `origin/feat/improve_rt`, then merge to `main` (the
-   `auto-release` workflow only runs on `main`, bumps the patch again, and uploads
-   to archive.org).
+2. ✅ Pushed — `improve_rt` is at `7307368` on `origin/feat/improve_rt`.
+   To release: merge into `main`. The `auto-release` workflow only runs on `main`;
+   it bumps the patch again, builds the four zips, publishes a GitHub release and
+   uploads to archive.org.
 3. Consider whether `inputstream.adaptive` should stay a hard `<requires>` for
    RT Films / TV Series — with `application/vnd.apple.mpegurl` set, plain ffmpeg
    can play HLS too.
