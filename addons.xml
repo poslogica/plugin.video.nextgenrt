@@ -195,7 +195,7 @@
 		</extension>
 	</addon>
 
-	<addon id="plugin.video.turkish123" name="Turkish Dizi" version="3.6.1" provider-name="poslogica">
+	<addon id="plugin.video.turkish123" name="Turkish Dizi" version="3.7.0" provider-name="poslogica">
 		<requires>
 			<import addon="xbmc.python" version="3.0.1" />
 			<import addon="plugin.video.youtube" />
@@ -218,7 +218,12 @@
 				<icon>icon.png</icon>
 				<fanart>fanart.jpg</fanart>
 			</assets>
-			<news>[B]Turkish Dizi ChangeLog v3.6.1 - 2026-12-02[/B]
+			<news>[B]Turkish Dizi ChangeLog v3.7.0 - 2026-12-02[/B]
+	- NEW: episodes are now identified by LENGTH, not by guessing from titles. Turkish episodes run 90-150 minutes while clips, teasers and "special section" extracts are minutes, so anything under the threshold (default 20 minutes, adjustable in settings) is treated as a clip and hidden. videos.list returns 50 durations per quota unit, and results are cached.
+	- Titles are still used for the episode number, but length decides whether an item is an episode at all. This removes the whole class of bugs where a scene clip containing "21. Bölüm" looked like an episode, or a real episode with an unnumbered title was dropped.
+	- Measured: Payitaht Abdulhamid 450/450, Kertenkele 343/343, Sen Anlat Karadeniz 259/260, KUMA 17/20 - while clip collections (Fatmagul Special 272 items, Love - Kerem 381 items) correctly yield 0.
+	
+	[B]Turkish Dizi ChangeLog v3.6.1 - 2026-12-02[/B]
 	- FIX (regression in 3.6.0): the clip filter rejected any title with a "|" before the episode marker, so series whose name contains one - "Sen Anlat Karadeniz | Lifeline", "Kertenkele | The Lizard" - lost all their episodes and were wrongly flagged as clip playlists. Separators are no longer a signal; only sentence markers ("!", "?") and over-long prefixes are.
 	- FIX: a show is only pruned when its playlists actually returned items. An empty fetch (API hiccup) now reports an error instead of deleting shows from the index.
 	

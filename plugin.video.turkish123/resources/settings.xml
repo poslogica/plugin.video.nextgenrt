@@ -10,6 +10,8 @@
 		<setting id="player" type="enum" label="Player" values="Auto (YouTube add-on, then yt-dlp)|YouTube add-on only|yt-dlp only" default="0" />
 	</category>
 	<category label="Index">
+		<setting id="min_episode_minutes" type="number" label="Minimum length for an episode (minutes)" default="20"
+			help="Turkish episodes run 90-150 minutes while clips are a few minutes long. Anything shorter is treated as a clip and hidden." />
 		<setting id="cache_minutes" type="number" label="Cache the show index for (minutes)" default="45" />
 	</category>
 </settings>

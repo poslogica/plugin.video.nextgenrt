@@ -188,6 +188,86 @@ def _plain(value):
 # ---------------------------------------------------------------------------
 # Episode detection
 # ---------------------------------------------------------------------------
+# Turkish episodes are long (typically 90-150 minutes) while clips, teasers and
+# "special section" extracts are minutes. Duration is therefore a far stronger
+# signal than the title, and videos.list returns it for 50 ids per quota unit.
+ISO_DURATION = re.compile(r'PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?')
+DURATIONS_CACHE_VERSION = 1
+
+try:
+    MIN_EPISODE_MINUTES = int(ADDON.getSetting('min_episode_minutes') or 20)
+except ValueError:
+    MIN_EPISODE_MINUTES = 20
+MIN_EPISODE_SECONDS = MIN_EPISODE_MINUTES * 60
+
+
+def iso_seconds(value):
+    """'PT2H15M10S' -> 8110."""
+    match = ISO_DURATION.match(value or '')
+    if not match:
+        return None
+    hours, minutes, seconds = (int(part or 0) for part in match.groups())
+    return hours * 3600 + minutes * 60 + seconds
+
+
+def _durations_path():
+    folder = xbmcvfs.translatePath(
+        'special://profile/addon_data/%s/' % ADDON.getAddonInfo('id'))
+    if not xbmcvfs.exists(folder):
+        xbmcvfs.mkdirs(folder)
+    return folder + 'durations.json'
+
+
+def _read_durations():
+    try:
+        handle = xbmcvfs.File(_durations_path())
+        raw = handle.read()
+        handle.close()
+        data = json.loads(raw)
+        if data.get('version') == DURATIONS_CACHE_VERSION:
+            return data.get('durations') or {}
+    except Exception:
+        pass
+    return {}
+
+
+def _write_durations(durations):
+    try:
+        handle = xbmcvfs.File(_durations_path(), 'w')
+        handle.write(json.dumps({'version': DURATIONS_CACHE_VERSION,
+                                 'durations': durations}).encode('utf-8'))
+        handle.close()
+    except Exception as exc:
+        log('Could not save durations: %s' % exc, xbmc.LOGWARNING)
+
+
+def ensure_durations(video_ids):
+    """Return {video_id: seconds}, fetching only the ids we have not seen.
+
+    videos.list accepts 50 ids per call and costs 1 quota unit, so this is
+    cheap: a 450-episode show is 9 units, once.
+    """
+    known = _read_durations()
+    missing = [vid for vid in video_ids if vid not in known]
+    if not missing or not api_available():
+        return known
+
+    for start in range(0, len(missing), 50):
+        chunk = missing[start:start + 50]
+        payload = api_get('videos', part='contentDetails',
+                          id=','.join(chunk),
+                          fields='items(id,contentDetails/duration)')
+        if not payload or _API_FAILED['flag']:
+            break
+        for item in payload.get('items') or []:
+            seconds = iso_seconds((item.get('contentDetails') or {}).get('duration'))
+            if item.get('id') and seconds is not None:
+                known[item['id']] = seconds
+
+    _write_durations(known)
+    return known
+
+
 
 MONTH_AFTER = re.compile(
     r"^\s*['\u2019]?\s*(?:ocak|şubat|subat|mart|nisan|mayıs|mayis|haziran"
@@ -1465,21 +1545,42 @@ def mark_clip_playlist(playlist_id):
 
 
 def _episodes_from_playlist(playlist_id, bucket):
-    """Full episodes of one playlist (numbered items only)."""
+    """Full episodes of one playlist.
+
+    Duration decides whether an item is an episode: Turkish episodes run 90-150
+    minutes and clips are minutes, which is far more reliable than the title
+    (scene clips often contain "21. Bölüm" while a real episode's title may carry
+    no number at all). The title is still used to read the episode number.
+    When durations are unavailable, the title heuristics decide.
+    """
+    videos = cached_episodes(playlist_id)
+    if not videos:
+        return []
+
+    durations = ensure_durations([video['id'] for video in videos])
     episodes = []
-    for video in cached_episodes(playlist_id):
+    fallback_index = 0
+
+    for video in videos:
+        fallback_index += 1
+        seconds = durations.get(video['id'])
         parsed = parse_episode(video['title'])
-        # A playlist of scene clips has no episode numbers at all; those rows
-        # must not be presented as episodes.
-        if not parsed:
-            continue
+
+        if seconds is not None:
+            if seconds < MIN_EPISODE_SECONDS:
+                continue                     # short -> clip, regardless of title
+        elif not parsed:
+            continue                         # no duration and no number -> skip
+
+        number = parsed['number'] if parsed else fallback_index
         episodes.append({
             'id': video['id'],
             'title': video['title'],
             'thumb': video.get('thumb') or '',
-            'number': parsed['number'],
+            'number': number,
             'season': season_from(video['title']),
-            'english': parsed['english'],
+            'english': bool(ENGLISH_MARK.search(video['title'])),
+            'duration': seconds,
             'channel': bucket.get('channel') or bucket['name'],
             'published': video.get('published', ''),
         })
