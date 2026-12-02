@@ -43,10 +43,11 @@ import xbmcvfs
 
 if sys.version_info.major >= 3:
     from urllib.request import urlopen, Request
+    from urllib.error import HTTPError
     from urllib.parse import parse_qs, urlencode, quote_plus
     from concurrent.futures import ThreadPoolExecutor
 else:  # pragma: no cover - Kodi 18 and older
-    from urllib2 import urlopen, Request
+    from urllib2 import urlopen, Request, HTTPError
     from urllib import urlencode, quote_plus
     from urlparse import parse_qs
     ThreadPoolExecutor = None
@@ -280,6 +281,168 @@ def show_key(name):
     key = GROUP_STOPWORDS.sub(' ', key)
     key = re.sub(r'[^0-9a-zğüşıöçâî ]+', ' ', key)
     return re.sub(r'\s+', ' ', key).strip()
+
+
+# ---------------------------------------------------------------------------
+# YouTube Data API (optional, needs a free API key)
+# ---------------------------------------------------------------------------
+# The Data API is what makes *complete* series listings possible: a show is a
+# playlist, and playlistItems.list returns its episodes in order for 1 quota
+# unit per 50. Quota is 10,000 units/day; search.list is the expensive one
+# (100 units) and is therefore opt-in.
+#
+# Note the API never returns a playable stream - playback always comes from the
+# YouTube add-on or yt-dlp.
+API_BASE = 'https://www.googleapis.com/youtube/v3'
+
+API_KEY = (ADDON.getSetting('api_key') or '').strip()
+API_SEARCH = ADDON.getSetting('api_search') == 'true'
+PLAYER_MODE = ADDON.getSetting('player') or '0'
+try:
+    CACHE_MINUTES = int(ADDON.getSetting('cache_minutes') or 45)
+except ValueError:
+    CACHE_MINUTES = 45
+
+# playlists that are clearly not a series
+NOT_A_SHOW = re.compile(
+    r'promo|teaser|trailer|clip|short|highlight|best of|fragman|tan[ıi]t[ıi]m'
+    r'|behind the scenes|scene|interview|compilation|music',
+    re.IGNORECASE)
+
+
+_API_FAILED = {'flag': False}
+
+
+def api_available():
+    return bool(API_KEY) and not _API_FAILED['flag']
+
+
+def api_get(endpoint, **params):
+    """GET a Data API endpoint. Returns dict, or None on any failure.
+
+    Uses its own request rather than fetch_text so that Google's JSON *error*
+    body is still readable - that is how a bad key or exhausted quota is
+    detected, and it must stop further calls rather than fail 40 times.
+    """
+    if not API_KEY or _API_FAILED['flag']:
+        return None
+
+    params['key'] = API_KEY
+    url = '%s/%s?%s' % (API_BASE, endpoint, urlencode(params))
+
+    try:
+        request = Request(url, headers={'User-Agent': USER_AGENT,
+                                        'Accept-Encoding': 'gzip'})
+        response = urlopen(request, timeout=HTTP_TIMEOUT)
+        raw = response.read()
+        if (response.headers.get('Content-Encoding') or '').lower() == 'gzip':
+            try:
+                raw = gzip.decompress(raw)
+            except Exception:
+                pass
+        payload = json.loads(raw.decode('utf-8', 'replace'))
+    except HTTPError as exc:
+        payload = None
+        try:
+            payload = json.loads(exc.read().decode('utf-8', 'replace'))
+        except Exception:
+            pass
+
+        reason = ''
+        message = str(exc)
+        if isinstance(payload, dict):
+            error = payload.get('error') or {}
+            message = error.get('message') or message
+            try:
+                reason = error['errors'][0]['reason']
+            except Exception:
+                pass
+
+        log('API %s failed (%s): %s' % (endpoint, exc.code, message),
+            xbmc.LOGWARNING)
+        if reason in ('quotaExceeded', 'dailyLimitExceeded'):
+            notify('YouTube API quota exhausted for today.', error=True)
+        # bad key / API not enabled / quota gone - do not keep trying this session
+        _API_FAILED['flag'] = True
+        return None
+    except Exception as exc:
+        log('API %s network error: %s' % (endpoint, exc), xbmc.LOGWARNING)
+        return None
+
+    if isinstance(payload, dict) and payload.get('error'):
+        log('API %s error: %s' % (endpoint, payload['error'].get('message')),
+            xbmc.LOGWARNING)
+        _API_FAILED['flag'] = True
+        return None
+    return payload
+
+
+def api_playlists(channel_id):
+    """Every playlist of a channel (1 unit)."""
+    payload = api_get('playlists', part='snippet,contentDetails',
+                      channelId=channel_id, maxResults=50)
+    if not payload:
+        return []
+
+    out = []
+    for item in payload.get('items') or []:
+        snippet = item.get('snippet') or {}
+        title = _plain(snippet.get('title'))
+        if not title or NOT_A_SHOW.search(title):
+            continue
+        out.append({
+            'id': item.get('id'),
+            'title': title,
+            'count': (item.get('contentDetails') or {}).get('itemCount') or 0,
+            'thumb': (((snippet.get('thumbnails') or {}).get('high')) or {}).get('url', ''),
+        })
+    return out
+
+
+def api_playlist_videos(playlist_id, max_pages=12):
+    """All items of a playlist, paginated (1 unit per 50)."""
+    videos = []
+    token = None
+    for _ in range(max_pages):
+        params = {'part': 'snippet,contentDetails', 'playlistId': playlist_id,
+                  'maxResults': 50}
+        if token:
+            params['pageToken'] = token
+        payload = api_get('playlistItems', **params)
+        if not payload:
+            break
+
+        for item in payload.get('items') or []:
+            snippet = item.get('snippet') or {}
+            content = item.get('contentDetails') or {}
+            video_id = content.get('videoId') or (snippet.get('resourceId') or {}).get('videoId')
+            title = _plain(snippet.get('title'))
+            if not video_id or not title:
+                continue
+            videos.append({'id': video_id, 'title': title,
+                           'published': snippet.get('publishedAt') or ''})
+
+        token = payload.get('nextPageToken')
+        if not token:
+            break
+    return videos
+
+
+def api_search_channels(query):
+    """search.list type=channel (100 units - only when explicitly enabled)."""
+    payload = api_get('search', part='snippet', q=query, type='channel',
+                      maxResults=25)
+    if not payload:
+        return []
+    out = []
+    for item in payload.get('items') or []:
+        snippet = item.get('snippet') or {}
+        cid = (snippet.get('channelId')
+               or ((item.get('id') or {}).get('channelId')))
+        name = _plain(snippet.get('channelTitle') or snippet.get('title'))
+        if cid and name:
+            out.append((cid, name))
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -529,8 +692,7 @@ def list_newest():
 # English Subtitles" carries New Bride, Ezel, Laundry Box...) and one show can
 # span channels. So the crawl is by channel but the *index* is by show name,
 # parsed out of each episode title.
-SHOW_CACHE_TTL = 45 * 60      # seconds
-SHOW_CACHE_VERSION = 2
+SHOW_CACHE_VERSION = 3
 
 
 def _cache_path():
@@ -549,7 +711,7 @@ def _read_cache():
         data = json.loads(raw)
         if data.get('version') != SHOW_CACHE_VERSION:
             return None
-        if time.time() - data.get('time', 0) > SHOW_CACHE_TTL:
+        if time.time() - data.get('time', 0) > CACHE_MINUTES * 60:
             return None
         return data.get('shows')
     except Exception:
@@ -707,24 +869,102 @@ def dedupe_episodes(episodes):
     return [by_number[n] for n in sorted(by_number)]
 
 
+def configured_channels():
+    """Channels to crawl: the settings list, else free scraped discovery."""
+    raw = (ADDON.getSetting('api_channels') or '').strip()
+    if raw:
+        ids = [part.strip() for part in re.split(r'[,\s]+', raw) if part.strip()]
+        return [(cid, cid) for cid in ids]
+    return discover_channels(limit=40)
+
+
+def crawl_playlist_shows():
+    """Build the show index from channels' playlists (needs an API key).
+
+    A playlist *is* a show here: playlistItems.list then returns its episodes in
+    order for 1 quota unit per 50, which is what makes complete series listings
+    possible.
+    """
+    each = configured_channels()
+    if not each:
+        return {}
+
+    # With a bad key every call fails; probe once instead of firing 40 doomed
+    # requests. An empty-but-healthy channel does not trip this.
+    api_playlists(each[0][0])
+    if _API_FAILED['flag']:
+        log('API unusable - falling back to the scraper', xbmc.LOGWARNING)
+        return {}
+
+    def one(channel):
+        return api_playlists(channel[0])
+
+    if ThreadPoolExecutor is not None:
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            batches = list(pool.map(one, each))
+    else:
+        batches = [one(c) for c in each]
+
+    shows = {}
+    for (cid, channel_name), playlists in zip(each, batches):
+        for playlist in playlists:
+            key = show_key(playlist['title'])
+            if not key:
+                continue
+            existing = shows.get(key)
+            # keep the playlist with the most episodes
+            if existing and existing.get('count', 0) >= playlist['count']:
+                continue
+            shows[key] = {
+                'name': playlist['title'],
+                'playlist': playlist['id'],
+                'count': playlist['count'],
+                'thumb': playlist.get('thumb') or '',
+                'channel': channel_name,
+            }
+    log('API index: %d playlists from %d channels' % (len(shows), len(each)))
+    return shows
+
+
+def load_index(force=False):
+    """Show index, from the API when a key is configured."""
+    if api_available():
+        cached = None if force else _read_cache()
+        if cached:
+            return cached
+        shows = crawl_playlist_shows()
+        if shows:
+            _write_cache(shows)
+            return shows
+        log('API index empty - falling back to the scraper', xbmc.LOGWARNING)
+    return crawl_shows(force=force)
+
+
 def list_shows():
-    shows = crawl_shows()
+    shows = load_index()
 
     if not shows:
         notify('Could not load shows from YouTube.', error=True)
         xbmcplugin.endOfDirectory(HANDLE, succeeded=False)
         return
 
-    ordered = sorted(shows.items(),
-                     key=lambda kv: (-len(kv[1]['episodes']), kv[1]['name'].lower()))
+    ordered = sorted(
+        shows.items(),
+        key=lambda kv: (-(kv[1].get('count') if kv[1].get('playlist')
+                          else len(kv[1].get('episodes') or [])),
+                        kv[1]['name'].lower()))
 
     for key, bucket in ordered:
-        count = len(bucket['episodes'])
+        count = bucket.get('count') if bucket.get('playlist') else len(bucket.get('episodes') or [])
+        count = count or 0
         label = '%s (%d episode%s)' % (bucket['name'], count,
                                        '' if count == 1 else 's')
         list_item = xbmcgui.ListItem(label=label)
-        first = bucket['episodes'][0]
-        thumb = 'https://i.ytimg.com/vi/%s/hqdefault.jpg' % first['id']
+        if bucket.get('playlist'):
+            thumb = bucket.get('thumb') or (ADDON_PATH + '/fanart.jpg')
+        else:
+            first = bucket['episodes'][0]
+            thumb = 'https://i.ytimg.com/vi/%s/hqdefault.jpg' % first['id']
         list_item.setArt({'thumb': thumb, 'poster': thumb,
                           'icon': ADDON_PATH + '/icon.png',
                           'fanart': ADDON_PATH + '/fanart.jpg'})
@@ -740,7 +980,7 @@ def list_shows():
 
 
 def show_episodes(key):
-    shows = crawl_shows()
+    shows = load_index()
     bucket = shows.get(key)
 
     if not bucket:
@@ -748,10 +988,25 @@ def show_episodes(key):
         xbmcplugin.endOfDirectory(HANDLE, succeeded=False)
         return
 
-    try:
-        deepen_show(key, bucket)
-    except Exception as exc:
-        log('Deepen failed: %s' % exc, xbmc.LOGWARNING)
+    if bucket.get('playlist'):
+        videos = api_playlist_videos(bucket['playlist'])
+        episodes = []
+        for index, video in enumerate(videos, start=1):
+            parsed = parse_episode(video['title']) or {}
+            episodes.append({
+                'id': video['id'],
+                'title': video['title'],
+                'number': parsed.get('number') or index,
+                'english': parsed.get('english', bool(ENGLISH_MARK.search(video['title']))),
+                'channel': bucket.get('channel') or bucket['name'],
+                'published': video.get('published', ''),
+            })
+        bucket['episodes'] = dedupe_episodes(episodes)
+    else:
+        try:
+            deepen_show(key, bucket)
+        except Exception as exc:
+            log('Deepen failed: %s' % exc, xbmc.LOGWARNING)
 
     episodes = bucket['episodes']
     log('%s -> %d episodes' % (bucket['name'], len(episodes)))
@@ -764,7 +1019,7 @@ def show_episodes(key):
 
 
 def refresh_shows():
-    shows = crawl_shows(force=True)
+    shows = load_index(force=True)
     notify('Re-crawled YouTube: %d shows.' % len(shows))
     list_shows()
 
@@ -773,20 +1028,159 @@ def refresh_shows():
 # Playback
 # ---------------------------------------------------------------------------
 
+def adaptive_available():
+    try:
+        return xbmc.getCondVisibility('System.HasAddon(inputstream.adaptive)') == 1
+    except Exception:
+        return True
+
+
+def youtube_addon_available():
+    try:
+        return xbmc.getCondVisibility('System.HasAddon(%s)' % YOUTUBE_PLUGIN) == 1
+    except Exception:
+        return True
+
+
+def ytdlp_available():
+    try:
+        import yt_dlp  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+def ytdlp_stream(video_id):
+    """Resolve a direct stream with yt-dlp, when the module is available."""
+    try:
+        import yt_dlp
+    except Exception:
+        return None
+
+    options = {
+        'quiet': True,
+        'no_warnings': True,
+        'skip_download': True,
+        'format': 'best[protocol^=m3u8]/best[protocol^=http]/best',
+    }
+    try:
+        with yt_dlp.YoutubeDL(options) as ydl:
+            info = ydl.extract_info(
+                'https://www.youtube.com/watch?v=%s' % video_id, download=False)
+        return info.get('url')
+    except Exception as exc:
+        log('yt-dlp failed for %s: %s' % (video_id, exc), xbmc.LOGWARNING)
+        return None
+
+
 def play_video(video_id):
-    if not youtube_available():
-        notify('Install "YouTube" (plugin.video.youtube) to play these videos.',
-               error=True)
-        xbmcplugin.setResolvedUrl(HANDLE, False, xbmcgui.ListItem())
+    """Play via the YouTube add-on, or yt-dlp, per the Player setting.
+
+    'Auto' prefers the YouTube add-on (it handles the DASH/hls plumbing and
+    updates itself) and falls back to yt-dlp so playback survives the add-on
+    being missing or broken.
+    """
+    want_addon = PLAYER_MODE in ('0', '1')
+    want_ytdlp = PLAYER_MODE in ('0', '2')
+
+    if want_addon and youtube_addon_available():
+        log('Playing via YouTube add-on: %s' % video_id)
+        list_item = xbmcgui.ListItem(path='plugin://%s/play/?video_id=%s'
+                                    % (YOUTUBE_PLUGIN, video_id))
+        list_item.setContentLookup(False)
+        xbmcplugin.setResolvedUrl(HANDLE, True, list_item)
         return
 
-    log('Playing via YouTube add-on: %s' % video_id)
-    list_item = xbmcgui.ListItem(path='plugin://%s/play/?video_id=%s'
-                                % (YOUTUBE_PLUGIN, video_id))
-    list_item.setContentLookup(False)
-    xbmcplugin.setResolvedUrl(HANDLE, True, list_item)
+    if want_ytdlp:
+        url = ytdlp_stream(video_id)
+        if url:
+            log('Playing via yt-dlp: %s' % url[:90])
+            list_item = xbmcgui.ListItem(path=url)
+            list_item.setContentLookup(False)
+            if '.m3u8' in url:
+                list_item.setMimeType('application/vnd.apple.mpegurl')
+                if adaptive_available():
+                    list_item.setProperty('inputstream', 'inputstream.adaptive')
+            xbmcplugin.setResolvedUrl(HANDLE, True, list_item)
+            return
+        log('yt-dlp could not resolve %s' % video_id, xbmc.LOGWARNING)
+
+    if want_addon:
+        notify('Install "YouTube" (plugin.video.youtube), or the yt-dlp module, '
+               'to play these videos.', error=True)
+    else:
+        notify('Could not resolve this video.', error=True)
+    xbmcplugin.setResolvedUrl(HANDLE, False, xbmcgui.ListItem())
 
 
+# ---------------------------------------------------------------------------
+# Entry point
+# ---------------------------------------------------------------------------
+
+def show_root():
+    entries = [
+        (32010, 'Shows (grouped)', build_url(action='shows')),
+        (32011, 'Search', build_url(action='search')),
+        (32012, 'Browse Channels', build_url(action='browse')),
+        (32013, 'Newest Episodes', build_url(action='newest')),
+        (32014, 'Refresh YouTube Index', build_url(action='refresh')),
+    ]
+
+    for string_id, fallback, url in entries:
+        label = ADDON.getLocalizedString(string_id) or fallback
+        list_item = xbmcgui.ListItem(label=label)
+        list_item.setArt({'icon': ADDON_PATH + '/icon.png',
+                          'fanart': ADDON_PATH + '/fanart.jpg'})
+        apply_info(list_item, title=label)
+        xbmcplugin.addDirectoryItem(handle=HANDLE, url=url,
+                                    listitem=list_item, isFolder=True)
+
+    xbmcplugin.setContent(HANDLE, 'files')
+    xbmcplugin.endOfDirectory(HANDLE)
+
+
+def run():
+    params = {}
+    if len(sys.argv) > 2 and sys.argv[2]:
+        params_str = sys.argv[2]
+        if params_str.startswith('?'):
+            params_str = params_str[1:]
+        params = {k: v[0] for k, v in parse_qs(params_str).items() if v}
+
+    log('Params: %s' % params)
+
+    try:
+        action = params.get('action', '')
+        if action == 'play' and params.get('id'):
+            play_video(params['id'])
+        elif action == 'episodes' and params.get('channel'):
+            list_episodes(params['channel'], params.get('name') or 'Turkish series')
+        elif action == 'shows':
+            list_shows()
+        elif action == 'show' and params.get('key'):
+            show_episodes(params['key'])
+        elif action == 'refresh':
+            refresh_shows()
+        elif action == 'browse':
+            list_browse()
+        elif action == 'newest':
+            list_newest()
+        elif action == 'search':
+            do_search(params.get('query'))
+        else:
+            show_root()
+    except Exception as exc:
+        log('Unhandled error: %s' % exc, xbmc.LOGERROR)
+        log(traceback.format_exc(), xbmc.LOGERROR)
+        notify('Turkish Dizi error: %s' % exc, error=True)
+        try:
+            xbmcplugin.endOfDirectory(HANDLE, succeeded=False)
+        except Exception:
+            pass
+
+
+if __name__ == '__main__':
+    run()
 # ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<settings>
+	<category label="YouTube Data API (optional)">
+		<setting id="api_key" type="text" label="API key" default=""
+			help="Optional. A free YouTube Data API v3 key enables complete series listings via playlists instead of the ~15-per-channel feed window. Leave empty to use the scraper." />
+		<setting id="api_search" type="bool" label="Also use the API for search (costs 100 quota units per search)" default="false" />
+		<setting id="api_channels" type="text" label="Channels to crawl (comma separated channel IDs, empty = auto-discover)" default="" />
+	</category>
+	<category label="Playback">
+		<setting id="player" type="enum" label="Player" values="Auto (YouTube add-on, then yt-dlp)|YouTube add-on only|yt-dlp only" default="0" />
+	</category>
+	<category label="Index">
+		<setting id="cache_minutes" type="number" label="Cache the show index for (minutes)" default="45" />
+	</category>
+</settings>

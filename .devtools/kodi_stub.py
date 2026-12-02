@@ -124,6 +124,12 @@ class Addon(object):
     def getLocalizedString(self, string_id):
         return self._strings.get(int(string_id), '')
 
+    def getSetting(self, key):
+        return STATE.get('settings', {}).get(key, '')
+
+    def setSetting(self, key, value):
+        STATE.setdefault('settings', {})[key] = value
+
 
 def install(addon_path, addon_id='test.addon', strings=None):
     """Register stub modules in sys.modules and return STATE."""
@@ -133,6 +139,7 @@ def install(addon_path, addon_id='test.addon', strings=None):
     STATE['strings'] = strings or {}
     STATE.setdefault('paths', {})
     STATE.setdefault('names', {})
+    STATE.setdefault('settings', {})
 
     xbmc = types.ModuleType('xbmc')
     xbmc.LOGDEBUG = LOGDEBUG
