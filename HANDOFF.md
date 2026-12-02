@@ -49,11 +49,24 @@ mid-session (~19:22 NZDT)**. All playback paths were then verified end to end.
    slug** (377 films, 7 pages) with the listing's real programme titles layered
    on top.
 
-3. **PressTV moved domains.** `presstv.ir` was retired: its certificate
-   (`CN=presstv.co.uk`) **expired 2026-11-22** and every request fails TLS
-   verification; plain HTTP 302s to `presstv.co.uk`. VOD is now on
-   `video.presstv.co.uk`, live on `live.presstv.co.uk`; the old
-   `preview.presstv.ir` MP4 host is gone. → All URLs migrated.
+3. **PressTV moved to `presstv.co.uk` — and only `www.` works.** The origin
+   `193.32.220.195` serves a *different* certificate per vhost, and two of them
+   serve the **expired** `CN=presstv.co.uk` (notAfter 2026-11-22):
+
+   | vhost | cert served | result |
+   |---|---|---|
+   | `www.presstv.co.uk` | `*.presstv.co.uk`, valid to **2027-05-24** (CDN `sm.mncdn.com`) | ✅ works |
+   | `presstv.co.uk` (bare) | `presstv.co.uk` — **expired** | ✗ TLS fails |
+   | `www.presstv.ir` | `presstv.co.uk` — **expired** again | ✗ TLS fails |
+   | `presstv.ir` (apex) | `*.presstv.ir`, valid to 2027-04-09 | ✅ TLS ok, 302 → `www.presstv.co.uk` |
+
+   The old addon called `www.presstv.ir`, i.e. the specific vhost with the wrong
+   expired cert — that is why it died outright. `BASE_URL` must stay
+   `https://www.presstv.co.uk` (the `www` is load-bearing; dropping it points at
+   the expired-cert origin). All extracted links are rebuilt against `BASE_URL`,
+   so they inherit the good host. VOD moved to `video.presstv.co.uk`, live to
+   `live.presstv.co.uk` (both valid `*.presstv.co.uk`); the old
+   `preview.presstv.ir` MP4 host is gone.
 
 4. **RT News: dead channel + dead page.** `rtd.rt.com/on-air/` now redirects to
    the rtdoc.tv homepage (no stream) and the code special-cased that host to one
