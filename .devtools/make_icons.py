@@ -144,17 +144,16 @@ def icon_nextgen():
 
 
 def icon_turkish123():
-    """Turkish123: red field with a play glyph and the 123 mark."""
+    """Turkish Dizi: red field, play glyph, sourced from YouTube."""
     im = Image.new('RGB', (ICON, ICON), (176, 32, 43))
     d = ImageDraw.Draw(im)
-    # play triangle
-    cx, cy, r = ICON // 2, 196, 92
+    cx, cy, r = ICON // 2, 186, 92
     d.polygon([(cx - r * 0.55, cy - r), (cx - r * 0.55, cy + r),
                (cx + r * 0.95, cy)], fill=WHITE)
-    centred(d, (0, 330, ICON, 412), 'TURKISH123',
-            fit_font(d, 'TURKISH123', SANS_BOLD, 54, ICON - 60), WHITE)
-    centred(d, (0, 412, ICON, 458), 'ENGLISH SUBS',
-            fit_font(d, 'ENGLISH SUBS', SANS_BOLD, 26, ICON - 90),
+    centred(d, (0, 318, ICON, 396), 'TURKISH DIZI',
+            fit_font(d, 'TURKISH DIZI', SANS_BOLD, 52, ICON - 60), WHITE)
+    centred(d, (0, 396, ICON, 442), 'OFFICIAL CHANNELS',
+            fit_font(d, 'OFFICIAL CHANNELS', SANS_BOLD, 26, ICON - 90),
             (255, 208, 208))
     return im
 
@@ -204,7 +203,8 @@ TARGETS = [
      lambda: fanart_plain(DARK, 'NEXTGEN', 'RT NEWS  |  RT FILMS  |  RT SERIES  |  PRESSTV',
                           RT_GREEN, WHITE)),
     ('plugin.video.turkish123', icon_turkish123,
-     lambda: fanart_plain((176, 32, 43), 'TURKISH123', 'TURKISH SERIES - ENGLISH SUBTITLES',
+     lambda: fanart_plain((176, 32, 43), 'TURKISH DIZI',
+                          'TURKISH SERIES FROM OFFICIAL YOUTUBE CHANNELS',
                           WHITE, WHITE)),
     ('plugin.video.nextgenpresstv', icon_presstv,
      lambda: fanart_plain(NAVY, 'PRESSTV', 'DOCUMENTARIES & LIVE', TEAL, TEAL)),

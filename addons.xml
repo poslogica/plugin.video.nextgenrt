@@ -195,33 +195,35 @@
 		</extension>
 	</addon>
 
-	<addon id="plugin.video.turkish123" name="Turkish123" version="1.0.0" provider-name="poslogica">
+	<addon id="plugin.video.turkish123" name="Turkish Dizi" version="2.0.0" provider-name="poslogica">
 		<requires>
 			<import addon="xbmc.python" version="3.0.1" />
-			<import addon="inputstream.adaptive" />
+			<import addon="plugin.video.youtube" />
 		</requires>
 		<extension point="xbmc.python.pluginsource" library="default.py">
 			<provides>video</provides>
 		</extension>
 		<extension point="xbmc.addon.metadata">
-			<summary lang="en">Turkish123</summary>
-			<description lang="en">Browse and play Turkish TV series from theturkish123.com in Kodi. Search shows by name, browse A-Z, by genre or by newest, then pick an episode. Episodes are the site's English-subtitled versions (subtitles are burned into the video).</description>
-			<disclaimer lang="en">This add-on is not affiliated with or endorsed by Turkish123 or the rights holders of the programmes it indexes.
-	It provides a convenient way to reach publicly available pages on theturkish123.com from within Kodi.
-	Users are responsible for ensuring their use complies with the site's terms of service and local regulations.</disclaimer>
+			<summary lang="en">Turkish Dizi</summary>
+			<description lang="en">Browse Turkish TV series and play their full episodes from the broadcasters' official YouTube channels. Search by series name, list A-Z, or jump straight to the newest episodes. Episodes are Turkish audio; the official channels do not publish English subtitles.</description>
+			<disclaimer lang="en">This add-on is not affiliated with any Turkish broadcaster or with YouTube.
+	It only browses publicly available content on the broadcasters' own official YouTube channels and hands playback to the YouTube add-on.
+	Users are responsible for ensuring their use complies with the relevant terms of service and local regulations.</disclaimer>
 			<platform>all</platform>
 			<language>en</language>
 			<license>GNU GENERAL PUBLIC LICENSE. Version 2, June 1991</license>
-			<website>https://theturkish123.com/explore/</website>
+			<website>https://www.youtube.com</website>
 			<source>https://github.com/poslogica/plugin.video.nextgenrt</source>
 			<assets>
 				<icon>icon.png</icon>
 				<fanart>fanart.jpg</fanart>
 			</assets>
-			<news>[B]Turkish123 ChangeLog v1.0.0 - 2026-12-02[/B]
-	- Initial release: browse, search (by name), A-Z, genres, episode list and playback
-	- English subtitles are burned into the source video; external tracks are attached when a source provides them
-			</news>
+			<news>[B]Turkish Dizi ChangeLog v2.0.0 - 2026-12-02[/B]
+	- SOURCE CHANGE: now reads the broadcasters' official YouTube channels instead of theturkish123.com
+	- Browse 14 series A-Z, jump to the newest episodes, or search by series name
+	- Playback is handed to the YouTube add-on (plugin.video.youtube)
+	- Episodes are Turkish audio; the official channels carry no English subtitles
+	- v1.0.0: initial release, sourced from theturkish123.com with English subtitles</news>
 		</extension>
 	</addon>
 

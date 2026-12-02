@@ -1,14 +1,14 @@
 # Kodi Media Center language file
-# Addon Name: Turkish123
+# Addon Name: Turkish Dizi
 # Addon id: plugin.video.turkish123
 # Addon Provider: poslogica
 
 msgctxt "Addon Summary"
-msgid "Turkish123"
+msgid "Turkish Dizi"
 msgstr ""
 
 msgctxt "Addon Description"
-msgid "Browse and play Turkish TV series with English subtitles."
+msgid "Turkish TV series from the broadcasters' official YouTube channels."
 msgstr ""
 
 msgctxt "#32010"
@@ -16,13 +16,9 @@ msgid "Search"
 msgstr ""
 
 msgctxt "#32011"
-msgid "All Shows (A-Z)"
+msgid "Latest Episodes"
 msgstr ""
 
 msgctxt "#32012"
-msgid "Latest Shows"
-msgstr ""
-
-msgctxt "#32013"
-msgid "Genres"
+msgid "Series (A-Z)"
 msgstr ""

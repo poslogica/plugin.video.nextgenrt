@@ -1,48 +1,36 @@
 # -*- coding: utf-8 -*-
-"""Turkish123 - Kodi video add-on for Turkish TV series (English subtitles).
+"""Turkish Dizi - Turkish TV series from the broadcasters' official YouTube channels.
 
-Data flow (verified 2026-12-02):
+Source change (v2.0.0): this add-on used to scrape theturkish123.com. It now
+reads YouTube instead, where the Turkish networks and producers publish full
+episodes themselves (ATV, Star TV, Show TV, Kanal D, NOW, TRT and the individual
+series channels).
 
-  Browse / search / genres  ->  WordPress REST API
-      https://theturkish123.com/wp-json/wp/v2/mp_show
-          ?search=<term>          full text search over shows
-          ?orderby=title&order=asc  A-Z
-          ?mp_genre=<term id>       shows in one genre
-      Titles come back as SEO-heavy strings ("... In English Subtitles: Story,
-      Cast & Episodes"), so they are trimmed back to the show name.
+Why YouTube:
+  * official channels publish the episodes themselves - no third-party ripping
+  * no API key: YouTube's public RSS feed works without one
+      https://www.youtube.com/feeds/videos.xml?channel_id=UC...
+    and returns the channel's latest ~15 uploads
+  * stable ids; the player is handed off to the YouTube add-on, so no signature
+    deciphering is done here
 
-  Episodes of a show  ->  scrape the show page
-      <nav id="mp-series-reference-episodes-grid">
-        <a class="mp-series-reference-episode" href=".../episode/<slug>/">
-          <span>Episode 5</span></a> ...
-      The REST API cannot filter episodes by show (mp_collection is empty), and
-      the grid is server-rendered, so it is the reliable source. Links arrive
-      newest-first and are re-sorted ascending here.
+Trade-off the user accepted: these channels carry **Turkish audio and no English
+subtitles**. Only Turkish auto-generated captions exist, and YouTube blocks
+fetching translated captions from a plain client, so the English subtitles the
+old scraper provided are gone.
 
-  Stream  ->  the makkiplay player plugin
-      The episode page exposes data-episode-id and a per-page signed token in
-          var MakkiPlayEpisodePlayer = { ... "frameToken":"<expiry>.<hmac>" ... }
-      The player JS then loads an iframe with
-          admin-ajax.php?action=makkiplay_episode_player_frame
-              &episode_id=<id>&source_index=<n>&mptw_token=<token>
-      which returns an HTML page holding a JSON blob:
-          <script type="application/json" id="mptw-config">{ "url": "<m3u8>", ... }
-      The playlist is served from video.twimg.com (X/Twitter amplify_video):
-      270p/360p/720p/1080p renditions plus separate audio-only tracks.
-
-  English subtitles
-      The site's episodes are *hardsubbed*: the English translation is burned
-      into the video, and mptw-config carries "subtitles": [] for these sources.
-      Nothing extra is needed to see them. The config does support external
-      subtitle tracks, so any entries that do appear are downloaded to the
-      add-on data folder and attached to the ListItem as real subtitle files.
+Channel discovery: each series has its own channel, and a channel's RSS mixes
+full episodes with clips/shorts/promos, so the catalogue below was built by
+searching YouTube per series and keeping only channels whose feed actually
+contains episode entries ("... Bölüm"). Channels that only post clips were
+dropped. The 15-item feed window means this lists *recent* episodes per series,
+not an entire archive.
 """
 
 import os
 import re
 import sys
 import gzip
-import json
 import html as html_module
 import traceback
 
@@ -50,31 +38,90 @@ import xbmc
 import xbmcgui
 import xbmcplugin
 import xbmcaddon
-import xbmcvfs
 
 if sys.version_info.major >= 3:
     from urllib.request import urlopen, Request
-    from urllib.parse import parse_qs, urlencode, quote_plus
+    from urllib.parse import parse_qs, urlencode
+    from concurrent.futures import ThreadPoolExecutor
 else:  # pragma: no cover - Kodi 18 and older
     from urllib2 import urlopen, Request
-    from urllib import urlencode, quote_plus
+    from urllib import urlencode
     from urlparse import parse_qs
+    ThreadPoolExecutor = None
 
 PLUGIN_URL = sys.argv[0]
 HANDLE = int(sys.argv[1])
 
 ADDON = xbmcaddon.Addon()
-ADDON_ID = ADDON.getAddonInfo('id')
 ADDON_PATH = ADDON.getAddonInfo('path')
-
-BASE_URL = 'https://theturkish123.com'
-API = BASE_URL + '/wp-json/wp/v2'
-FRAME_ENDPOINT = BASE_URL + '/wp-admin/admin-ajax.php?action=makkiplay_episode_player_frame'
 
 USER_AGENT = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
               '(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36')
-HTTP_TIMEOUT = 30
-PAGE_SIZE = 30
+HTTP_TIMEOUT = 20
+FEED_URL = 'https://www.youtube.com/feeds/videos.xml?channel_id='
+YOUTUBE_PLUGIN = 'plugin.video.youtube'
+
+# Curated catalogue: series -> official YouTube channel id.
+# Only channels whose feed contains real episode entries are listed.
+SERIES = [
+    ('Ateş Kuşları', 'UCrBKSuGdfEkQ78IzsXDzpBw'),
+    ('Altı Üstü İstanbul', 'UCpMth28h0W_ycDlZ5KxABDw'),
+    ('Ben Bu Cihana Sığmazam', 'UCIqv8kcV_-VKoOXB1WXKQqA'),
+    ('Bir Küçük Gün Işığı', 'UCYxUNS_x6VXjBClighzE2gw'),
+    ('Bir Zamanlar Çukurova', 'UCdWD3k5SQUGXpHDkioiTFCw'),
+    ('Çukur', 'UCTAkwLbVzHxsbgsp6cRsPDg'),
+    ('Emanet', 'UCQHAB0-Wq0FXGhrdZin9Y4A'),
+    ('Hercai', 'UC2l92bN_FWHjZZPdOYnZveg'),
+    ('Kızılcık Şerbeti', 'UCRfLDCtkSwmTdwHrbmC78Xg'),
+    ('Kuruluş Osman', 'UCGR1XmkoQedeJMT2ajRHvsw'),
+    ('Taşacak Bu Deniz', 'UCx7gLo8iS4ofgNfBENUxWDA'),
+    ('Teşkilat', 'UCt8FO3MT1fWD-UI7hnutj8A'),
+    ('Uzak Şehir', 'UCBmIU28lqzGn_7ehXaJuzhA'),
+    ('Yargı', 'UCN5uB_vZCRnlTQIeHgjeMug'),
+]
+
+# Titles that are never a full episode.
+NOT_EPISODE = re.compile(
+    r'fragman|teaser|trailer|promo|tan[ıi]t[ıi]m|k[ıi]sa b[oö]l[üu]m'
+    r'|#shorts?\b|behind the scenes',
+    re.IGNORECASE)
+
+# A full episode looks like "Uzak Şehir 75. Bölüm" or
+# "Kuruluş Osman | 63. Bölüm (4K Ultra HD)": a short prefix, the episode marker,
+# and at most a bracketed quality tag after it.
+# Scene clips instead read "Alya ... Öğrendi! - Uzak Şehir 75. Bölüm": a long
+# description, then " - ", then the series and episode. Matching merely on
+# "Bölüm" pulls in dozens of those, so the shape is checked explicitly.
+FULL_EPISODE = re.compile(
+    r'^(?P<pre>.*?)(?P<num>\d+)\s*\.?\s*B[oö]l[üu]m(?P<post>.*)$',
+    re.IGNORECASE)
+_QUALITY_TAG = re.compile(r'^[\(\[].*[\)\]]$')
+
+
+def is_full_episode(title):
+    """True only for a full-episode upload, not a scene clip or trailer."""
+    if not title or NOT_EPISODE.search(title):
+        return False
+
+    match = FULL_EPISODE.match(title.strip())
+    if not match:
+        return False
+
+    prefix = match.group('pre').strip()
+    if not prefix or ' - ' in prefix or '–' in prefix:
+        return False
+    if len(prefix) > 40:
+        return False
+
+    tail = match.group('post').strip()
+    if tail and not _QUALITY_TAG.match(tail):
+        return False
+    return True
+
+
+def episode_number(title):
+    match = FULL_EPISODE.match(title.strip())
+    return int(match.group('num')) if match else None
 
 
 # ---------------------------------------------------------------------------
@@ -82,13 +129,13 @@ PAGE_SIZE = 30
 # ---------------------------------------------------------------------------
 
 def log(message, level=xbmc.LOGINFO):
-    xbmc.log('Turkish123 - %s' % message, level)
+    xbmc.log('Turkish Dizi - %s' % message, level)
 
 
 def notify(message, error=False):
     try:
         xbmcgui.Dialog().notification(
-            'Turkish123', message,
+            'Turkish Dizi', message,
             xbmcgui.NOTIFICATION_ERROR if error else xbmcgui.NOTIFICATION_INFO,
             5000)
     except Exception:
@@ -99,57 +146,27 @@ def build_url(**params):
     return '%s?%s' % (PLUGIN_URL, urlencode(params))
 
 
-def _decode_body(response):
-    raw = response.read()
-    if (response.headers.get('Content-Encoding') or '').lower() == 'gzip':
-        try:
-            raw = gzip.decompress(raw)
-        except Exception:
-            pass
-    return raw
-
-
-def _request(url, referer=None, ajax=False):
-    headers = {
-        'User-Agent': USER_AGENT,
-        'Accept-Encoding': 'gzip',
-    }
-    if referer:
-        headers['Referer'] = referer
-    if ajax:
-        headers['X-Requested-With'] = 'XMLHttpRequest'
-    return Request(url, headers=headers)
-
-
-def fetch_bytes(url, referer=None, ajax=False):
+def fetch_text(url):
     try:
-        response = urlopen(_request(url, referer, ajax), timeout=HTTP_TIMEOUT)
-        return _decode_body(response)
+        request = Request(url, headers={
+            'User-Agent': USER_AGENT,
+            'Accept-Encoding': 'gzip',
+            'Accept-Language': 'en-US,en;q=0.9',
+        })
+        response = urlopen(request, timeout=HTTP_TIMEOUT)
+        raw = response.read()
+        if (response.headers.get('Content-Encoding') or '').lower() == 'gzip':
+            try:
+                raw = gzip.decompress(raw)
+            except Exception:
+                pass
+        return raw.decode('utf-8', 'replace')
     except Exception as exc:
         log('Fetch failed for %s: %s' % (url, exc), xbmc.LOGWARNING)
         return None
 
 
-def fetch_text(url, referer=None, ajax=False):
-    body = fetch_bytes(url, referer, ajax)
-    if body is None:
-        return None
-    return body.decode('utf-8', 'replace')
-
-
-def fetch_json(url, referer=None):
-    body = fetch_bytes(url, referer)
-    if not body:
-        return None
-    try:
-        return json.loads(body.decode('utf-8', 'replace'))
-    except ValueError as exc:
-        log('Bad JSON from %s: %s' % (url, exc), xbmc.LOGWARNING)
-        return None
-
-
-def apply_info(list_item, title=None, plot=None, genres=None,
-               season=None, episode=None, year=None):
+def apply_info(list_item, title=None, plot=None, episode=None):
     """Kodi 19 (setInfo) and Kodi 20+ (getVideoInfoTag) compatible."""
     try:
         tag = list_item.getVideoInfoTag()
@@ -159,14 +176,8 @@ def apply_info(list_item, title=None, plot=None, genres=None,
             info['title'] = title
         if plot:
             info['plot'] = plot
-        if genres:
-            info['genre'] = genres
-        if season is not None:
-            info['season'] = season
         if episode is not None:
             info['episode'] = episode
-        if year:
-            info['year'] = year
         if info:
             list_item.setInfo('video', info)
         return
@@ -175,132 +186,168 @@ def apply_info(list_item, title=None, plot=None, genres=None,
         tag.setTitle(title)
     if plot:
         tag.setPlot(plot)
-    if genres:
-        try:
-            tag.setGenres(genres)
-        except AttributeError:
-            pass
-    if season is not None:
-        tag.setSeason(season)
     if episode is not None:
         tag.setEpisode(episode)
-    if year:
-        try:
-            tag.setYear(year)
-        except AttributeError:
-            pass
 
 
-def adaptive_available():
+def youtube_available():
     try:
-        return xbmc.getCondVisibility('System.HasAddon(inputstream.adaptive)') == 1
+        return xbmc.getCondVisibility('System.HasAddon(%s)' % YOUTUBE_PLUGIN) == 1
     except Exception:
         return True
 
 
 def _plain(value):
-    """Decode HTML entities and strip tags."""
-    if not value:
-        return ''
-    text = re.sub(r'<[^>]+>', ' ', value)
-    return re.sub(r'\s+', ' ', html_module.unescape(text)).strip()
-
-
-_SEO_TAILS = re.compile(
-    r'\s+(?:in\s+english\s+subtitles|english\s+subtitles|with\s+english\s+subtitles)'
-    r'.*$', re.IGNORECASE)
-
-
-def clean_title(raw):
-    """Trim the SEO tail off show titles.
-
-    The API returns e.g. "Yeraltı Series in English Subtitles by Turkish123:
-    Story, Cast & Episodes"; the useful part is "Yeraltı Series".
-    """
-    title = _plain(raw)
-    trimmed = _SEO_TAILS.sub('', title)
-    trimmed = re.sub(r'\s+by\s+Turkish123.*$', '', trimmed, flags=re.IGNORECASE)
-    trimmed = trimmed.strip(' -–|:')
-    return trimmed or title
+    return re.sub(r'\s+', ' ', html_module.unescape(value or '')).strip()
 
 
 # ---------------------------------------------------------------------------
-# WordPress REST helpers
+# Channel feed
 # ---------------------------------------------------------------------------
 
-def api_shows(params):
-    query = {'per_page': PAGE_SIZE, '_embed': 1}
-    query.update(params)
-    return fetch_json('%s/mp_show?%s' % (API, urlencode(query))) or []
+_ENTRY = re.compile(r'<entry>(.*?)</entry>', re.DOTALL)
+_TITLE = re.compile(r'<title>([^<]*)</title>')
+_VIDEO_ID = re.compile(r'<yt:videoId>([^<]+)</yt:videoId>')
+_PUBLISHED = re.compile(r'<published>([^<]+)</published>')
 
 
-def _show_from_api(item):
-    slug = item.get('slug') or ''
-    link = item.get('link') or (BASE_URL + '/show/' + slug + '/')
+def fetch_channel(channel_id):
+    """Return the channel's recent uploads as dicts."""
+    xml = fetch_text(FEED_URL + channel_id)
+    if not xml:
+        return []
 
-    title = clean_title((item.get('title') or {}).get('rendered', ''))
+    videos = []
+    for raw in _ENTRY.findall(xml):
+        video_id = _VIDEO_ID.search(raw)
+        title = _TITLE.search(raw)
+        if not video_id or not title:
+            continue
 
-    poster = ''
-    embedded = item.get('_embedded') or {}
-    media = (embedded.get('wp:featuredmedia') or [{}])[0]
-    if isinstance(media, dict):
-        poster = media.get('source_url') or ''
-
-    plot = _plain((item.get('excerpt') or {}).get('rendered', ''))
-
-    genres = []
-    for group in embedded.get('wp:term') or []:
-        for term in group or []:
-            name = _plain(term.get('name') or '')
-            if name and name not in genres:
-                genres.append(name)
-
-    return {'title': title, 'url': link, 'poster': poster,
-            'plot': plot, 'genres': genres, 'slug': slug}
+        name = _plain(title.group(1))
+        published = _PUBLISHED.search(raw)
+        videos.append({
+            'id': video_id.group(1),
+            'title': name,
+            'published': published.group(1) if published else '',
+        })
+    return videos
 
 
-def _add_show(list_item_show):
-    show = list_item_show
-    list_item = xbmcgui.ListItem(label=show['title'])
-    art = {'icon': ADDON_PATH + '/icon.png',
-           'fanart': ADDON_PATH + '/fanart.jpg'}
-    if show.get('poster'):
-        art['poster'] = show['poster']
-        art['thumb'] = show['poster']
-    list_item.setArt(art)
-    apply_info(list_item, title=show['title'],
-               plot=show.get('plot') or None,
-               genres=show.get('genres') or None)
-    list_item.setProperty('IsPlayable', 'false')
+def episodes_of(channel_id):
+    """Only the entries that are full episodes, ascending by episode number."""
+    episode_list = []
+    for video in fetch_channel(channel_id):
+        if not is_full_episode(video['title']):
+            continue
+        video['number'] = episode_number(video['title'])
+        episode_list.append(video)
+
+    episode_list.sort(key=lambda v: (v['number'] is None, v['number'] or 0))
+    return episode_list
+
+
+def fetch_many(series):
+    """Fetch every channel concurrently; returns [(series_name, videos)]."""
+    names = [name for name, _ in series]
+    channels = [channel_id for _, channel_id in series]
+
+    if ThreadPoolExecutor is None:
+        return [(name, fetch_channel(cid)) for name, cid in zip(names, channels)]
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        gathered = list(pool.map(fetch_channel, channels))
+    return list(zip(names, gathered))
+
+
+# ---------------------------------------------------------------------------
+# Directory building
+# ---------------------------------------------------------------------------
+
+def _add_video(video, series_name):
+    title = video['title']
+    number = video.get('number')
+
+    list_item = xbmcgui.ListItem(label=title)
+    list_item.setArt({
+        'thumb': 'https://i.ytimg.com/vi/%s/hqdefault.jpg' % video['id'],
+        'icon': ADDON_PATH + '/icon.png',
+        'fanart': ADDON_PATH + '/fanart.jpg',
+        'poster': 'https://i.ytimg.com/vi/%s/hqdefault.jpg' % video['id'],
+    })
+    apply_info(list_item, title=title,
+               plot='%s\n\nTurkish audio - no English subtitles.' % series_name,
+               episode=number)
+    list_item.setProperty('IsPlayable', 'true')
+
     xbmcplugin.addDirectoryItem(
-        handle=HANDLE,
-        url=build_url(action='episodes', url=show['url']),
-        listitem=list_item, isFolder=True)
+        handle=HANDLE, url=build_url(action='play', id=video['id']),
+        listitem=list_item, isFolder=False)
 
 
-def list_shows(params, heading=None):
-    shows = api_shows(params)
-
-    if not shows:
-        notify('No shows found.')
-        xbmcplugin.endOfDirectory(HANDLE, succeeded=False)
-        return
-
-    log('Listing %d shows' % len(shows))
-    for item in shows:
-        _add_show(_show_from_api(item))
+def list_series():
+    for name, channel_id in SERIES:
+        list_item = xbmcgui.ListItem(label=name)
+        list_item.setArt({'icon': ADDON_PATH + '/icon.png',
+                          'fanart': ADDON_PATH + '/fanart.jpg'})
+        apply_info(list_item, title=name,
+                   plot='Full episodes on the official YouTube channel.\n'
+                        'Turkish audio - no English subtitles.')
+        xbmcplugin.addDirectoryItem(
+            handle=HANDLE,
+            url=build_url(action='episodes', channel=channel_id, name=name),
+            listitem=list_item, isFolder=True)
 
     xbmcplugin.setContent(HANDLE, 'tvshows')
     xbmcplugin.endOfDirectory(HANDLE)
 
 
-# ---------------------------------------------------------------------------
-# Search
-# ---------------------------------------------------------------------------
+def list_episodes(channel_id, series_name):
+    episodes = episodes_of(channel_id)
 
-def search_shows(query=None):
+    if not episodes:
+        notify('No full episodes in this channel\'s recent uploads.')
+        xbmcplugin.endOfDirectory(HANDLE, succeeded=False)
+        return
+
+    log('%d episodes for %s' % (len(episodes), series_name))
+    for video in episodes:
+        _add_video(video, series_name)
+
+    xbmcplugin.setContent(HANDLE, 'episodes')
+    xbmcplugin.endOfDirectory(HANDLE)
+
+
+def list_latest():
+    """Newest full episodes across every curated channel."""
+    episodes = []
+
+    for series_name, videos in fetch_many(SERIES):
+        for video in videos:
+            if not is_full_episode(video['title']):
+                continue
+            video['number'] = episode_number(video['title'])
+            video['series'] = series_name
+            episodes.append(video)
+
+    episodes.sort(key=lambda v: v['published'], reverse=True)
+
+    if not episodes:
+        notify('Could not load episodes from YouTube.', error=True)
+        xbmcplugin.endOfDirectory(HANDLE, succeeded=False)
+        return
+
+    log('Latest: %d episodes' % len(episodes))
+    for video in episodes[:60]:
+        _add_video(video, video.get('series') or 'Turkish series')
+
+    xbmcplugin.setContent(HANDLE, 'episodes')
+    xbmcplugin.endOfDirectory(HANDLE)
+
+
+def search_series(query=None):
     if query is None:
-        keyboard = xbmc.Keyboard('', 'Search TV shows')
+        keyboard = xbmc.Keyboard('', 'Search series')
         keyboard.doModal()
         if not keyboard.isConfirmed():
             return
@@ -310,265 +357,45 @@ def search_shows(query=None):
     if not query:
         return
 
-    log('Searching for %r' % query)
-    # search_columns limits the match to the post title; without it WordPress
-    # also matches body text, so "ask" returned 14 of the 15 shows instead of 3.
-    shows = api_shows({'search': query, 'search_columns': 'post_title'})
+    needle = query.lower()
+    matches = [(n, c) for n, c in SERIES if needle in n.lower()]
 
-    if not shows:
-        notify('No shows matched "%s".' % query)
+    if not matches:
+        notify('No series matched "%s".' % query)
         xbmcplugin.endOfDirectory(HANDLE, succeeded=False)
         return
 
-    for item in shows:
-        _add_show(_show_from_api(item))
+    for name, channel_id in matches:
+        list_item = xbmcgui.ListItem(label=name)
+        list_item.setArt({'icon': ADDON_PATH + '/icon.png',
+                          'fanart': ADDON_PATH + '/fanart.jpg'})
+        apply_info(list_item, title=name)
+        xbmcplugin.addDirectoryItem(
+            handle=HANDLE,
+            url=build_url(action='episodes', channel=channel_id, name=name),
+            listitem=list_item, isFolder=True)
 
     xbmcplugin.setContent(HANDLE, 'tvshows')
     xbmcplugin.endOfDirectory(HANDLE)
 
 
 # ---------------------------------------------------------------------------
-# Genres
+# Playback
 # ---------------------------------------------------------------------------
 
-def list_genres():
-    terms = fetch_json('%s/mp_genre?per_page=100' % API) or []
-    terms = [t for t in terms if t.get('count')]
-
-    if not terms:
-        notify('Could not load genres.', error=True)
-        xbmcplugin.endOfDirectory(HANDLE, succeeded=False)
-        return
-
-    for term in sorted(terms, key=lambda t: _plain(t.get('name', '')).lower()):
-        name = _plain(term.get('name', ''))
-        label = '%s (%d)' % (name, term.get('count') or 0)
-        list_item = xbmcgui.ListItem(label=label)
-        list_item.setArt({'icon': ADDON_PATH + '/icon.png',
-                          'fanart': ADDON_PATH + '/fanart.jpg'})
-        apply_info(list_item, title=name)
-        xbmcplugin.addDirectoryItem(
-            handle=HANDLE,
-            url=build_url(action='genre', id=term['id'], name=name),
-            listitem=list_item, isFolder=True)
-
-    xbmcplugin.setContent(HANDLE, 'files')
-    xbmcplugin.endOfDirectory(HANDLE)
-
-
-# ---------------------------------------------------------------------------
-# Episodes of one show
-# ---------------------------------------------------------------------------
-
-_EPISODE_LINK = re.compile(
-    r'<a[^>]+class="[^"]*mp-series-reference-episode[^"]*"[^>]+'
-    r'href="([^"]*?/episode/[^"]+)"[^>]*>(.*?)</a>',
-    re.DOTALL | re.IGNORECASE)
-
-
-def _episode_number(label, url):
-    for source in (label, url):
-        match = re.search(r'(\d+)\s*(?:$|[/-])', source.strip())
-        if match:
-            return int(match.group(1))
-    return None
-
-
-def parse_episodes(html):
-    """Return show episodes sorted ascending by episode number."""
-    episodes = []
-    seen = set()
-
-    for url, inner in _EPISODE_LINK.findall(html):
-        if url in seen:
-            continue
-        seen.add(url)
-
-        label = _plain(inner) or 'Episode'
-        number = _episode_number(label, url)
-        if number is None:
-            match = re.search(r'episode[-_](\d+)', url, re.IGNORECASE)
-            number = int(match.group(1)) if match else None
-
-        episodes.append({'url': url, 'label': label, 'number': number})
-
-    episodes.sort(key=lambda e: (e['number'] is None, e['number'] or 0))
-    return episodes
-
-
-def list_episodes(show_url):
-    html = fetch_text(show_url)
-    if not html:
-        notify('Could not load this show.', error=True)
-        xbmcplugin.endOfDirectory(HANDLE, succeeded=False)
-        return
-
-    show_title = ''
-    match = re.search(r'<h1[^>]*>(.*?)</h1>', html, re.DOTALL)
-    if match:
-        show_title = clean_title(match.group(1))
-
-    episodes = parse_episodes(html)
-    if not episodes:
-        log('No episode links on %s' % show_url, xbmc.LOGWARNING)
-        notify('No episodes found for this show.')
-        xbmcplugin.endOfDirectory(HANDLE, succeeded=False)
-        return
-
-    log('%d episodes for %r' % (len(episodes), show_title))
-
-    for episode in episodes:
-        if episode['number'] is not None:
-            label = 'Episode %d' % episode['number']
-        else:
-            label = episode['label']
-
-        list_item = xbmcgui.ListItem(label=label)
-        list_item.setArt({'icon': ADDON_PATH + '/icon.png',
-                          'fanart': ADDON_PATH + '/fanart.jpg'})
-        apply_info(list_item, title=label,
-                   plot='English subtitles',
-                   season=1, episode=episode['number'])
-        list_item.setProperty('IsPlayable', 'true')
-        xbmcplugin.addDirectoryItem(
-            handle=HANDLE,
-            url=build_url(action='play', url=episode['url']),
-            listitem=list_item, isFolder=False)
-
-    xbmcplugin.setContent(HANDLE, 'episodes')
-    xbmcplugin.endOfDirectory(HANDLE)
-
-
-# ---------------------------------------------------------------------------
-# Stream resolution
-# ---------------------------------------------------------------------------
-
-def _player_config(episode_url):
-    """Return the mptw-config dict for an episode page, or None."""
-    html = fetch_text(episode_url)
-    if not html:
-        return None
-
-    token_match = re.search(r'"frameToken":"([^"]+)"', html)
-    episode_match = re.search(r'data-episode-id="(\d+)"', html)
-    if not token_match or not episode_match:
-        log('Episode page carried no player token', xbmc.LOGWARNING)
-        return None
-
-    token = token_match.group(1)
-    episode_id = episode_match.group(1)
-
-    # A page may offer several sources; try each until one resolves.
-    indexes = re.findall(r'data-source-index="(\d+)"', html) or ['0']
-    tried = []
-    for index in dict.fromkeys(indexes):
-        frame_url = '%s&episode_id=%s&source_index=%s&mptw_token=%s' % (
-            FRAME_ENDPOINT, episode_id, index, token)
-        frame = fetch_text(frame_url, referer=episode_url, ajax=True)
-        tried.append(index)
-        if not frame:
-            continue
-
-        match = re.search(
-            r'<script type="application/json" id="mptw-config">(.*?)</script>',
-            frame, re.DOTALL)
-        if not match:
-            continue
-        try:
-            config = json.loads(match.group(1))
-        except ValueError as exc:
-            log('Bad mptw-config: %s' % exc, xbmc.LOGWARNING)
-            continue
-        if config.get('url'):
-            log('Source index %s resolved' % index)
-            return config
-
-    log('No playable source (tried indexes %s)' % tried, xbmc.LOGWARNING)
-    return None
-
-
-def _subtitle_dir():
-    path = xbmcvfs.translatePath(
-        'special://profile/addon_data/%s/subtitles' % ADDON_ID)
-    if not xbmcvfs.exists(path):
-        xbmcvfs.mkdirs(path)
-    return path
-
-
-def attach_subtitles(list_item, subtitles):
-    """Download any external subtitle tracks and attach them to the item.
-
-    The Turkish123 sources are normally hardsubbed (English burned in) and
-    report an empty list, so this only matters if a source grows real tracks.
-    """
-    if not subtitles:
-        return 0
-
-    folder = _subtitle_dir()
-    paths = []
-    for index, track in enumerate(subtitles):
-        if isinstance(track, str):
-            track = {'url': track}
-        url = track.get('url') or track.get('src') or track.get('file')
-        if not url:
-            continue
-        if url.startswith('//'):
-            url = 'https:' + url
-
-        data = fetch_bytes(url)
-        if not data:
-            continue
-
-        extension = 'vtt' if b'WEBVTT' in data[:64] else 'srt'
-        path = os.path.join(folder, 'track%d.%s' % (index, extension))
-        try:
-            handle = xbmcvfs.File(path, 'wb')
-            handle.write(data)
-            handle.close()
-            paths.append(path)
-        except Exception as exc:
-            log('Could not save subtitle: %s' % exc, xbmc.LOGWARNING)
-
-    if paths:
-        try:
-            list_item.setSubtitles(paths)
-            log('Attached %d subtitle track(s)' % len(paths))
-        except Exception as exc:
-            log('setSubtitles failed: %s' % exc, xbmc.LOGWARNING)
-    return len(paths)
-
-
-def play_episode(episode_url):
-    log('Resolving: %s' % episode_url)
-    config = _player_config(episode_url)
-
-    if not config:
-        notify('Could not resolve a stream for this episode.', error=True)
+def play_video(video_id):
+    """Hand the video to the YouTube add-on, which resolves the stream."""
+    if not youtube_available():
+        notify('Install "YouTube" (plugin.video.youtube) to play these videos.',
+               error=True)
         xbmcplugin.setResolvedUrl(HANDLE, False, xbmcgui.ListItem())
         return
 
-    stream_url = config['url']
-    if stream_url.startswith('//'):
-        stream_url = 'https:' + stream_url
+    target = ('plugin://%s/play/?video_id=%s' % (YOUTUBE_PLUGIN, video_id))
+    log('Playing via YouTube add-on: %s' % target)
 
-    log('Playing: %s' % stream_url)
-
-    list_item = xbmcgui.ListItem(path=stream_url)
+    list_item = xbmcgui.ListItem(path=target)
     list_item.setContentLookup(False)
-    title = _plain(config.get('title') or '')
-    if title:
-        apply_info(list_item, title=title)
-
-    if '.m3u8' in stream_url:
-        list_item.setMimeType('application/vnd.apple.mpegurl')
-        if adaptive_available():
-            list_item.setProperty('inputstream', 'inputstream.adaptive')
-        else:
-            log('inputstream.adaptive missing - using default player',
-                xbmc.LOGWARNING)
-
-    attach_subtitles(list_item, config.get('subtitles') or [])
-
     xbmcplugin.setResolvedUrl(HANDLE, True, list_item)
 
 
@@ -578,22 +405,19 @@ def play_episode(episode_url):
 
 def show_root():
     entries = [
-        (32010, 'Search', build_url(action='search'), 'search'),
-        (32011, 'All Shows (A-Z)',
-         build_url(action='list', sort='az'), 'shows'),
-        (32012, 'Latest Shows',
-         build_url(action='list', sort='latest'), 'shows'),
-        (32013, 'Genres', build_url(action='genres'), 'genres'),
+        (32010, 'Search', build_url(action='search')),
+        (32011, 'Latest Episodes', build_url(action='latest')),
+        (32012, 'Series (A-Z)', build_url(action='series')),
     ]
 
-    for string_id, fallback, url, kind in entries:
+    for string_id, fallback, url in entries:
         label = ADDON.getLocalizedString(string_id) or fallback
         list_item = xbmcgui.ListItem(label=label)
         list_item.setArt({'icon': ADDON_PATH + '/icon.png',
                           'fanart': ADDON_PATH + '/fanart.jpg'})
         apply_info(list_item, title=label)
-        xbmcplugin.addDirectoryItem(
-            handle=HANDLE, url=url, listitem=list_item, isFolder=True)
+        xbmcplugin.addDirectoryItem(handle=HANDLE, url=url,
+                                    listitem=list_item, isFolder=True)
 
     xbmcplugin.setContent(HANDLE, 'files')
     xbmcplugin.endOfDirectory(HANDLE)
@@ -611,26 +435,22 @@ def run():
 
     action = params.get('action', '')
     try:
-        if action == 'play' and params.get('url'):
-            play_episode(params['url'])
-        elif action == 'episodes' and params.get('url'):
-            list_episodes(params['url'])
-        elif action == 'genres':
-            list_genres()
-        elif action == 'genre' and params.get('id'):
-            list_shows({'mp_genre': params['id']})
+        if action == 'play' and params.get('id'):
+            play_video(params['id'])
+        elif action == 'episodes' and params.get('channel'):
+            list_episodes(params['channel'], params.get('name') or 'Turkish series')
+        elif action == 'latest':
+            list_latest()
+        elif action == 'series':
+            list_series()
         elif action == 'search':
-            search_shows(params.get('query'))
-        elif action == 'list' and params.get('sort') == 'az':
-            list_shows({'orderby': 'title', 'order': 'asc'})
-        elif action == 'list':
-            list_shows({'orderby': 'date', 'order': 'desc'})
+            search_series(params.get('query'))
         else:
             show_root()
     except Exception as exc:
         log('Unhandled error: %s' % exc, xbmc.LOGERROR)
         log(traceback.format_exc(), xbmc.LOGERROR)
-        notify('Turkish123 error: %s' % exc, error=True)
+        notify('Turkish Dizi error: %s' % exc, error=True)
         try:
             xbmcplugin.endOfDirectory(HANDLE, succeeded=False)
         except Exception:
