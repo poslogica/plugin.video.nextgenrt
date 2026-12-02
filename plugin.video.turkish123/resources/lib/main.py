@@ -189,11 +189,26 @@ def _plain(value):
 # Episode detection
 # ---------------------------------------------------------------------------
 
+BOLUM_FIRST = re.compile(r'^(?P<pre>.*?)\bb[oö]l[üu]m\s*(?P<num>\d+)\b(?P<post>.*)$',
+                         re.IGNORECASE)
+
+
 def _turkish_episode(title):
     """(episode_number, show_name) for a Turkish-style episode title."""
     match = FULL_EPISODE.match(title.strip())
     if not match:
-        return None
+        # "Bölüm 12" - the number after the marker
+        alt = BOLUM_FIRST.match(title.strip())
+        if not alt:
+            return None
+        prefix = alt.group('pre').strip()
+        if not prefix:
+            # "Bölüm 12 - Uzak Şehir": the show name follows the marker
+            tail = _clean_show_name(alt.group('post').strip(' -–:|'))
+            return (int(alt.group('num')), tail) if tail else None
+        if ' - ' in prefix or len(prefix) > 40:
+            return None
+        return int(alt.group('num')), (_clean_show_name(prefix) or prefix)
     prefix = match.group('pre').strip()
     if not prefix or ' - ' in prefix or '–' in prefix or len(prefix) > 40:
         return None
@@ -233,8 +248,6 @@ def _english_episode(title):
     match = ENGLISH_EPISODE.search(title)
     if not match:
         return None
-    if not ENGLISH_MARK.search(title):
-        return None
 
     prefix = title[:match.start()].strip(' -–:|,')
     if not prefix or len(prefix) > 30:
@@ -246,6 +259,9 @@ def _english_episode(title):
     return int(match.group(1)), show
 
 
+HASH_NUMBER = re.compile(r'(?:^|\s)#(\d{1,4})\s*$')
+
+
 def parse_episode(title):
     """Return {number, show, english} for a full episode, else None."""
     if not title or NOT_EPISODE.search(title):
@@ -255,7 +271,16 @@ def parse_episode(title):
     english = False
     if not found:
         found = _english_episode(title)
-        english = bool(found)
+        # only claim English subtitles when the title actually says so
+        english = bool(found) and bool(ENGLISH_MARK.search(title))
+    if not found:
+        # some channels number episodes as a trailing hashtag: "Show Name #6"
+        hashed = HASH_NUMBER.search(title.strip())
+        if hashed:
+            show = _clean_show_name(title[:hashed.start()])
+            if show:
+                found = (int(hashed.group(1)), show)
+                english = bool(ENGLISH_MARK.search(title))
     if not found:
         return None
 
@@ -719,33 +744,59 @@ _SUBS_TAIL = re.compile(r'\s*[|\-–]?\s*[\[(\(]?\s*(?:with\s+)?english\s+'
                         r'(?:sub(?:titles?)?|dub)\b.*$', re.IGNORECASE)
 
 
-def episode_label(number, title):
-    """'E75 - Uzak Şehir' style label.
+_HASHTAG = re.compile(r'#\w+')
+_EDGE_SEP = re.compile(r'^[-–:|,\s]+|[-–:|,\s]+$')
 
-    The episode marker sits mid-title ("Uzak Şehir 75. Bölüm", "New Bride
-    Episode 73"), so it is removed wherever it appears rather than only at the
-    start - otherwise the prefix just repeats it.
+
+def _show_pattern(name):
+    """Regex for a show name that tolerates apostrophe variants.
+
+    The API returns "Ferıha and Emır’s Love Story" while the video title uses a
+    straight apostrophe, so a plain escaped match never strips the prefix and
+    every row repeats the show name.
+    """
+    pattern = re.escape(name.strip())
+    pattern = pattern.replace("\\'", "['\u2019\u2018`]")
+    pattern = pattern.replace("\u2019", "['\u2019\u2018`]")
+    return pattern
+
+
+def episode_label(number, title, show_name=None):
+    """Tidy, scannable label for an episode row.
+
+    Inside a show folder the show name is redundant, so it is dropped; what is
+    left is 'E06' when nothing distinguishes the episode, or 'E06 · extra text'.
+    Hashtags ("#Ceykar #7stagesoflove"), subtitle/quality tails and pipe-suffixes
+    are removed - they are noise repeated on every row.
     """
     text = (title or '').strip()
-    if number is None:
-        return text
-
     cleaned = text
-    # "Episode 73" / "75. Bölüm" / "Bölüm 75", wherever they sit
-    cleaned = re.sub(r'\b(?:episode|b[oö]l[üu]m)\s*0*%d\b' % number, ' ',
-                     cleaned, flags=re.IGNORECASE)
-    cleaned = re.sub(r'\b0*%d\s*\.?\s*(?:episode|b[oö]l[üu]m)\b' % number, ' ',
-                     cleaned, flags=re.IGNORECASE)
-    # trailing "| Full HD with English Subtitles | Turkish Drama"
+
+    if number is not None:
+        cleaned = re.sub(r'\b(?:episode|b[oö]l[üu]m)\s*0*%d\b' % number, ' ',
+                         cleaned, flags=re.IGNORECASE)
+        cleaned = re.sub(r'\b0*%d\s*\.?\s*(?:episode|b[oö]l[üu]m)\b' % number, ' ',
+                         cleaned, flags=re.IGNORECASE)
+        cleaned = re.sub(r'\s*#0*%d\s*$' % number, ' ', cleaned)
+
+    cleaned = _HASHTAG.sub(' ', cleaned)
     cleaned = _SUBS_TAIL.sub(' ', cleaned)
     cleaned = re.split(r'\s*\|\s*', cleaned)[0]
-    # quality tags
     cleaned = re.sub(r'[\(\[][^\)\]]*\b(?:4k|uhd|hd|fhd|full)\b[^\)\]]*[\)\]]',
                      ' ', cleaned, flags=re.IGNORECASE)
-    cleaned = re.sub(r'\s{2,}', ' ', cleaned)
-    cleaned = re.sub(r'[-–:|,\s]+$', '', cleaned).strip()
 
-    return 'E%02d - %s' % (number, cleaned or text)
+    if show_name:
+        cleaned = re.sub(r'^\s*' + _show_pattern(show_name) + r'\s*[-–:|,]?\s*', '',
+                         cleaned, flags=re.IGNORECASE)
+
+    cleaned = re.sub(r'\s{2,}', ' ', cleaned)
+    cleaned = _EDGE_SEP.sub('', cleaned).strip()
+
+    if number is None:
+        return cleaned or text
+
+    prefix = 'E%02d' % number
+    return '%s · %s' % (prefix, cleaned) if cleaned else prefix
 
 
 def season_from(title):
@@ -756,14 +807,14 @@ def season_from(title):
     return int(match.group(1)) if match else None
 
 
-def _add_video(video, channel_name):
+def _add_video(video, channel_name, show_name=None):
     title = video['title']
     number = video.get('number')
     english = video.get('english')
     thumb = (video.get('thumb')
              or 'https://i.ytimg.com/vi/%s/hqdefault.jpg' % video['id'])
 
-    list_item = xbmcgui.ListItem(label=episode_label(number, title))
+    list_item = xbmcgui.ListItem(label=episode_label(number, title, show_name))
     list_item.setArt({'thumb': thumb, 'poster': thumb,
                       'icon': ADDON_PATH + '/icon.png',
                       'fanart': ADDON_PATH + '/fanart.jpg'})
@@ -1191,6 +1242,7 @@ def crawl_playlist_shows():
             })
         batches.append(items)
 
+    skip = clip_playlists()
     shows = {}
     for (cid, channel_name), playlists in zip(each, batches):
         for playlist in playlists:
@@ -1200,6 +1252,8 @@ def crawl_playlist_shows():
             if display.lower().strip(' .!') in GENERIC_NAMES:
                 continue
             if re.match(r'^(?:top|best)\s*\d+$', display, re.IGNORECASE):
+                continue
+            if playlist['id'] in skip:
                 continue
             key = show_key(display)
             if not key:
@@ -1286,6 +1340,45 @@ def list_shows():
     xbmcplugin.endOfDirectory(HANDLE)
 
 
+CLIP_LIST_VERSION = 1
+
+
+def _clip_list_path():
+    folder = xbmcvfs.translatePath(
+        'special://profile/addon_data/%s/' % ADDON.getAddonInfo('id'))
+    if not xbmcvfs.exists(folder):
+        xbmcvfs.mkdirs(folder)
+    return folder + 'clip_playlists.json'
+
+
+def clip_playlists():
+    try:
+        handle = xbmcvfs.File(_clip_list_path())
+        raw = handle.read()
+        handle.close()
+        data = json.loads(raw)
+        if data.get('version') == CLIP_LIST_VERSION:
+            return set(data.get('ids') or [])
+    except Exception:
+        pass
+    return set()
+
+
+def mark_clip_playlist(playlist_id):
+    ids = clip_playlists()
+    if playlist_id in ids:
+        return
+    ids.add(playlist_id)
+    try:
+        handle = xbmcvfs.File(_clip_list_path(), 'w')
+        handle.write(json.dumps({'version': CLIP_LIST_VERSION,
+                                 'ids': sorted(ids)}).encode('utf-8'))
+        handle.close()
+        log('Marked playlist %s as a clips list' % playlist_id)
+    except Exception as exc:
+        log('Could not save clip list: %s' % exc, xbmc.LOGWARNING)
+
+
 def show_episodes(key):
     shows = load_index()
     bucket = shows.get(key)
@@ -1298,17 +1391,31 @@ def show_episodes(key):
     if bucket.get('playlist'):
         videos = cached_episodes(bucket['playlist'])
         episodes = []
-        for index, video in enumerate(videos, start=1):
-            parsed = parse_episode(video['title']) or {}
+        for video in videos:
+            parsed = parse_episode(video['title'])
+            # A playlist of scene clips has no episode numbers at all; those
+            # rows must not be presented as episodes.
+            if not parsed:
+                continue
             episodes.append({
                 'id': video['id'],
                 'title': video['title'],
                 'thumb': video.get('thumb') or '',
-                'number': parsed.get('number') or index,
-                'english': parsed.get('english', bool(ENGLISH_MARK.search(video['title']))),
+                'number': parsed['number'],
+                'english': parsed['english'],
                 'channel': bucket.get('channel') or bucket['name'],
                 'published': video.get('published', ''),
             })
+
+        if not episodes and videos:
+            # the whole playlist is clips/reels - hide it in future indexes
+            mark_clip_playlist(bucket['playlist'])
+            notify('No full episodes in this playlist.')
+            xbmcplugin.endOfDirectory(HANDLE, succeeded=False)
+            return
+
+        log('%s: %d of %d items are full episodes'
+            % (bucket['name'], len(episodes), len(videos)))
         bucket['episodes'] = dedupe_episodes(episodes)
     else:
         try:
@@ -1320,7 +1427,7 @@ def show_episodes(key):
     log('%s -> %d episodes' % (bucket['name'], len(episodes)))
 
     for video in episodes:
-        _add_video(video, video.get('channel') or bucket['name'])
+        _add_video(video, video.get('channel') or bucket['name'], bucket['name'])
 
     xbmcplugin.setContent(HANDLE, 'episodes')
     xbmcplugin.endOfDirectory(HANDLE)
