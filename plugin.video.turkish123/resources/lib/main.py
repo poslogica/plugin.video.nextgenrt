@@ -146,7 +146,7 @@ def fetch_text(url):
         return None
 
 
-def apply_info(list_item, title=None, plot=None, episode=None):
+def apply_info(list_item, title=None, plot=None, episode=None, season=None):
     """Kodi 19 (setInfo) and Kodi 20+ (getVideoInfoTag) compatible."""
     try:
         tag = list_item.getVideoInfoTag()
@@ -158,6 +158,8 @@ def apply_info(list_item, title=None, plot=None, episode=None):
             info['plot'] = plot
         if episode is not None:
             info['episode'] = episode
+        if season is not None:
+            info['season'] = season
         if info:
             list_item.setInfo('video', info)
         return
@@ -168,6 +170,8 @@ def apply_info(list_item, title=None, plot=None, episode=None):
         tag.setPlot(plot)
     if episode is not None:
         tag.setEpisode(episode)
+    if season is not None:
+        tag.setSeason(season)
 
 
 def youtube_available():
@@ -711,13 +715,55 @@ def episodes_of(channel_id):
     return episodes
 
 
+_SUBS_TAIL = re.compile(r'\s*[|\-–]?\s*[\[(\(]?\s*(?:with\s+)?english\s+'
+                        r'(?:sub(?:titles?)?|dub)\b.*$', re.IGNORECASE)
+
+
+def episode_label(number, title):
+    """'E75 - Uzak Şehir' style label.
+
+    The episode marker sits mid-title ("Uzak Şehir 75. Bölüm", "New Bride
+    Episode 73"), so it is removed wherever it appears rather than only at the
+    start - otherwise the prefix just repeats it.
+    """
+    text = (title or '').strip()
+    if number is None:
+        return text
+
+    cleaned = text
+    # "Episode 73" / "75. Bölüm" / "Bölüm 75", wherever they sit
+    cleaned = re.sub(r'\b(?:episode|b[oö]l[üu]m)\s*0*%d\b' % number, ' ',
+                     cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r'\b0*%d\s*\.?\s*(?:episode|b[oö]l[üu]m)\b' % number, ' ',
+                     cleaned, flags=re.IGNORECASE)
+    # trailing "| Full HD with English Subtitles | Turkish Drama"
+    cleaned = _SUBS_TAIL.sub(' ', cleaned)
+    cleaned = re.split(r'\s*\|\s*', cleaned)[0]
+    # quality tags
+    cleaned = re.sub(r'[\(\[][^\)\]]*\b(?:4k|uhd|hd|fhd|full)\b[^\)\]]*[\)\]]',
+                     ' ', cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r'\s{2,}', ' ', cleaned)
+    cleaned = re.sub(r'[-–:|,\s]+$', '', cleaned).strip()
+
+    return 'E%02d - %s' % (number, cleaned or text)
+
+
+def season_from(title):
+    """Season number when the title states one, else None."""
+    match = re.search(r'\bseason\s*(\d+)', title or '', re.IGNORECASE)
+    if not match:
+        match = re.search(r'\b(\d+)\s*\.?\s*sezon\b', title or '', re.IGNORECASE)
+    return int(match.group(1)) if match else None
+
+
 def _add_video(video, channel_name):
     title = video['title']
+    number = video.get('number')
     english = video.get('english')
     thumb = (video.get('thumb')
              or 'https://i.ytimg.com/vi/%s/hqdefault.jpg' % video['id'])
 
-    list_item = xbmcgui.ListItem(label=title)
+    list_item = xbmcgui.ListItem(label=episode_label(number, title))
     list_item.setArt({'thumb': thumb, 'poster': thumb,
                       'icon': ADDON_PATH + '/icon.png',
                       'fanart': ADDON_PATH + '/fanart.jpg'})
@@ -725,7 +771,7 @@ def _add_video(video, channel_name):
             'Turkish audio - this channel carries no English subtitles.')
     apply_info(list_item, title=title,
                plot='%s\n\n%s' % (channel_name, note),
-               episode=video.get('number'))
+               season=season_from(title), episode=number)
     list_item.setProperty('IsPlayable', 'true')
 
     xbmcplugin.addDirectoryItem(

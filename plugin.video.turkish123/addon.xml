@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<addon id="plugin.video.turkish123" name="Turkish Dizi" version="3.3.0" provider-name="poslogica">
+<addon id="plugin.video.turkish123" name="Turkish Dizi" version="3.3.1" provider-name="poslogica">
 	<requires>
 		<import addon="xbmc.python" version="3.0.1" />
 		<import addon="plugin.video.youtube" />
@@ -22,7 +22,11 @@ Users are responsible for ensuring their use complies with the relevant terms of
 			<icon>icon.png</icon>
 			<fanart>fanart.jpg</fanart>
 		</assets>
-		<news>[B]Turkish Dizi ChangeLog v3.3.0 - 2026-12-02[/B]
+		<news>[B]Turkish Dizi ChangeLog v3.3.1 - 2026-12-02[/B]
+- Episodes now show their number in the label, e.g. "E75 - Uzak Şehir", "E73 - New Bride". The number is stripped from the title first so it is not repeated, along with the trailing "English Subtitles"/quality text and any "| Turkish Drama" suffix.
+- Season is read from the title when stated ("Season 3", "3. Sezon") and set as Kodi metadata, so skins with season support group correctly.
+
+[B]Turkish Dizi ChangeLog v3.3.0 - 2026-12-02[/B]
 - NEW: the whole channel crawl now goes out as a single batched HTTP request (Google batch endpoint) instead of one call per channel. Same quota, far fewer round trips.
 - NEW: the discovered channel list is cached for a day, so a crawl no longer re-runs six search pages every time.
 - Result: a full 40-channel index build is ~2.4s and costs 40 quota units; a cached load is instant. Episode lists are cached per show too (a 521-episode show costs 11 units once, then free for the cache window).
