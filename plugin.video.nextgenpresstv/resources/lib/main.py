@@ -148,8 +148,12 @@ def apply_info(list_item, title=None, plot=None, genres=None, year=None):
             pass
 
 
-def add_art(list_item):
+def add_art(list_item, thumb=None):
+    """Attach artwork; thumbnails fall back to the addon fanart for a uniform look."""
+    shot = thumb or (ADDON_PATH + '/fanart.jpg')
     list_item.setArt({
+        'thumb': shot,
+        'poster': shot,
         'icon': ADDON_PATH + '/icon.png',
         'fanart': ADDON_PATH + '/fanart.jpg',
     })
@@ -260,25 +264,45 @@ def _slug_to_title(slug):
 
 
 def extract_documentaries(html):
-    """Return [(url, title)] for every /doc/Detail/ link on a page.
+    """Return [{url, title, thumb}] for every /doc/Detail/ link on a page.
 
     The site emits unquoted attributes (``href=/doc/Detail/...``), so the
-    pattern deliberately accepts both quoted and bare values.
+    patterns deliberately accept both quoted and bare values. Each card is::
+
+        <a href=/doc/Detail/2026/08/19/774674/slug class=...>
+          <div ...><img src=//cdn.presstv.co.uk/Photo/....jpg
+                       alt="Ajax Operation: The 1953 coup in Iran">
+          ...
+
+    The ``alt`` text is a better title than the URL slug, so it is preferred;
+    the image (protocol-relative, so given https:) becomes the thumbnail.
     """
-    pattern = r'href=(?:"|\')?/doc/Detail/([^"\'\s>]+)'
     documents = []
     seen = set()
 
-    for slug in re.findall(pattern, html):
+    anchor = re.compile(
+        r'<a\s+href=(?:"|\')?/doc/Detail/([^"\'\s>]+)(?:"|\')?[^>]*>(.*?)</a>',
+        re.DOTALL | re.IGNORECASE)
+
+    for slug, inner in anchor.findall(html):
         path = '/doc/Detail/' + slug
         if path in seen:
             continue
         seen.add(path)
 
-        title = _slug_to_title(slug.rstrip('/').split('/')[-1])
+        image = re.search(r'<img[^>]+src=(?:"|\')?(//[^"\'\s>]+)', inner, re.IGNORECASE)
+        alt = re.search(r'alt=(?:"|\')([^"\']*)', inner, re.IGNORECASE)
+
+        title = (alt.group(1).strip() if alt else '') or \
+            _slug_to_title(slug.rstrip('/').split('/')[-1])
         if len(title) < 3:
             continue
-        documents.append((BASE_URL + path, title))
+
+        documents.append({
+            'url': BASE_URL + path,
+            'title': title,
+            'thumb': ('https:' + image.group(1)) if image else '',
+        })
 
     log('Extracted %d documentaries' % len(documents))
     return documents
@@ -322,13 +346,13 @@ def browse_documentaries(path):
         xbmcplugin.endOfDirectory(HANDLE, succeeded=False)
         return
 
-    for doc_url, title in documents:
-        list_item = xbmcgui.ListItem(label=title)
-        add_art(list_item)
-        apply_info(list_item, title=title, genres=['Documentary'])
+    for doc in documents:
+        list_item = xbmcgui.ListItem(label=doc['title'])
+        add_art(list_item, thumb=doc.get('thumb'))
+        apply_info(list_item, title=doc['title'], genres=['Documentary'])
         list_item.setProperty('IsPlayable', 'true')
         xbmcplugin.addDirectoryItem(
-            handle=HANDLE, url=build_url(action='play', url=doc_url),
+            handle=HANDLE, url=build_url(action='play', url=doc['url']),
             listitem=list_item, isFolder=False)
 
     xbmcplugin.endOfDirectory(HANDLE)

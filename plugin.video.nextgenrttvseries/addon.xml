@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<addon id="plugin.video.nextgenrttvseries" name="NextGen RT TV Series" version="1.0.66" provider-name="poslogica">
+<addon id="plugin.video.nextgenrttvseries" name="NextGen RT TV Series" version="1.0.67" provider-name="poslogica">
 	<requires>
 		<import addon="xbmc.python" version="3.0.1" />
 		<import addon="inputstream.adaptive" />
@@ -22,13 +22,17 @@ Users are responsible for ensuring their use complies with RT's terms of service
 			<icon>icon.png</icon>
 			<fanart>fanart.jpg</fanart>
 		</assets>
-		<news>[B]NextGen RT TV Series ChangeLog v1.0.66 - 2026-12-02[/B]
+		<news>[B]NextGen RT TV Series ChangeLog v1.0.67 - 2026-12-02[/B]
+- NEW: artwork - series rows show their poster, episode rows show the episode still
+
+Full v1.0.66 list below.
+
+[B]NextGen RT TV Series ChangeLog v1.0.66 - 2026-12-02[/B]
 - FIX: season/episode parsing rewritten - each season ships its own slider, the old code divided episodes evenly across seasons and raised ZeroDivisionError when episodes were fewer than seasons
 - NEW: sitemap.xml fallback when the series index renders empty
 - FIX: URL-encode plugin parameters; handle gzip responses; add stream mime type
 - FIX: report an upstream outage instead of silently showing an empty folder
 - FIX: unique labels for entries whose slug is empty
-- FIX: work on both Kodi 19 (setInfo) and Kodi 20+ (getVideoInfoTag)
-		</news>
+- FIX: work on both Kodi 19 (setInfo) and Kodi 20+ (getVideoInfoTag)</news>
 	</extension>
 </addon>

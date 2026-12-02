@@ -197,6 +197,16 @@ def _series_from_index(html):
         r'href=["\'][^"\']*?/serials/([0-9][^"\'/>?#]*)[^"\']*["\'][^>]*>(.*?)</a>',
         re.DOTALL | re.IGNORECASE)
 
+    # Artwork per card: the poster lives in the card's <figure> as a lazy
+    # <img data-src="https://cdn.arteldoc.com/...">. Index it by slug first so it
+    # can be attached to the matching anchor.
+    thumbs = {}
+    for block in re.findall(r'(?s)<article[^>]*>(.*?)</article>', html):
+        link = re.search(r'/serials/([0-9][^"\'/>?#]*)', block)
+        image = re.search(r'<img[^>]+data-src=["\']([^"\']+)["\']', block)
+        if link and image:
+            thumbs.setdefault(link.group(1), image.group(1))
+
     series = []
     seen = set()
     for slug, inner in pattern.findall(html):
@@ -206,7 +216,9 @@ def _series_from_index(html):
         if not title or title.lower() in IGNORED_TITLES:
             continue
         seen.add(slug)
-        series.append((BASE_URL + '/serials/' + slug, title))
+        series.append({'url': BASE_URL + '/serials/' + slug,
+                       'title': title,
+                       'thumb': thumbs.get(slug, '')})
 
     log('Parsed %d series from index' % len(series))
     return series
@@ -221,7 +233,9 @@ def _series_from_sitemap(html):
         if not slug or slug in seen:
             continue
         seen.add(slug)
-        series.append((BASE_URL + '/serials/' + slug, _slug_to_title(slug)))
+        series.append({'url': BASE_URL + '/serials/' + slug,
+                       'title': _slug_to_title(slug),
+                       'thumb': ''})
 
     log('Parsed %d series from sitemap' % len(series))
     return series
@@ -247,16 +261,20 @@ def list_series():
         xbmcplugin.endOfDirectory(HANDLE, succeeded=False)
         return
 
-    for series_url, title in sorted(series, key=lambda item: item[1].lower()):
+    for entry in sorted(series, key=lambda item: item['title'].lower()):
+        title = entry['title']
         list_item = xbmcgui.ListItem(label=title)
+        thumb = entry.get('thumb') or (ADDON_PATH + '/fanart.jpg')
         list_item.setArt({
+            'thumb': thumb,
+            'poster': thumb,
             'icon': ADDON_PATH + '/icon.png',
             'fanart': ADDON_PATH + '/fanart.jpg',
         })
         apply_info(list_item, title=title, genres=['Documentary'])
         xbmcplugin.addDirectoryItem(
             handle=HANDLE,
-            url=build_url(action='episodes', url=series_url),
+            url=build_url(action='episodes', url=entry['url']),
             listitem=list_item, isFolder=True)
 
     xbmcplugin.endOfDirectory(HANDLE)
@@ -317,19 +335,42 @@ def _parse_episode_anchor(inner_html):
 
 
 def _episodes_in(fragment):
-    """Extract [(slug, episode_number, title)] from an HTML fragment."""
-    pattern = re.compile(
-        r'<a[^>]+href=["\'][^"\']*?/episodes/([0-9][^"\'/>?#]*)[^"\']*["\'][^>]*>(.*?)</a>',
-        re.DOTALL | re.IGNORECASE)
+    """Extract [{slug, episode, title, thumb}] from an HTML fragment.
 
+    Each episode card is an ``<article>`` holding both the episode still
+    (``<img data-src=...>``, 352x198) and the ``/episodes/<id>-<slug>`` link, so
+    cards are walked one at a time to pair the two.
+    """
     episodes = []
     seen = set()
-    for slug, inner in pattern.findall(fragment):
+
+    def collect(slug, inner, thumb):
         if slug in seen:
-            continue
+            return
         seen.add(slug)
         number, title = _parse_episode_anchor(inner)
-        episodes.append((slug, number, title or _slug_to_title(slug)))
+        episodes.append({'slug': slug, 'episode': number,
+                         'title': title or _slug_to_title(slug),
+                         'thumb': thumb or ''})
+
+    anchor = re.compile(
+        r'<a[^>]+href=["\'][^"\']*?/episodes/([0-9][^"\'/>?#]*)[^"\']*["\'][^>]*>(.*?)</a>',
+        re.DOTALL | re.IGNORECASE)
+    image = re.compile(r'<img[^>]+data-src=["\']([^"\']+)["\']')
+
+    cards = re.findall(r'(?s)<article[^>]*>(.*?)</article>', fragment)
+    if cards:
+        for card in cards:
+            link = anchor.search(card)
+            if not link:
+                continue
+            shot = image.search(card)
+            collect(link.group(1), link.group(2), shot.group(1) if shot else '')
+    else:
+        # No card markup - fall back to bare anchors, without artwork.
+        for slug, inner in anchor.findall(fragment):
+            collect(slug, inner, '')
+
     return episodes
 
 
@@ -357,28 +398,30 @@ def parse_episodes(html):
 
             season = _season_from_slider(slider_html, positional)
 
-            for slug, number, title in _episodes_in(slider_html):
-                if slug in global_seen:
+            for item in _episodes_in(slider_html):
+                if item['slug'] in global_seen:
                     continue
-                global_seen.add(slug)
+                global_seen.add(item['slug'])
                 episodes.append({
-                    'title': title,
-                    'url': BASE_URL + '/episodes/' + slug,
+                    'title': item['title'],
+                    'url': BASE_URL + '/episodes/' + item['slug'],
+                    'thumb': item['thumb'],
                     'season': season,
-                    'episode': number,
+                    'episode': item['episode'],
                 })
     else:
         log('No season sliders found - treating page as a single season',
             xbmc.LOGWARNING)
-        for slug, number, title in _episodes_in(html):
-            if slug in global_seen:
+        for item in _episodes_in(html):
+            if item['slug'] in global_seen:
                 continue
-            global_seen.add(slug)
+            global_seen.add(item['slug'])
             episodes.append({
-                'title': title,
-                'url': BASE_URL + '/episodes/' + slug,
+                'title': item['title'],
+                'url': BASE_URL + '/episodes/' + item['slug'],
+                'thumb': item['thumb'],
                 'season': 1,
-                'episode': number,
+                'episode': item['episode'],
             })
 
     log('Parsed %d episodes across seasons %s'
@@ -397,6 +440,13 @@ def _add_episode_item(episode, fallback_number):
 
     label = 'S%02dE%02d - %s' % (season, number, title)
     list_item = xbmcgui.ListItem(label=label)
+    thumb = episode.get('thumb') or (ADDON_PATH + '/fanart.jpg')
+    list_item.setArt({
+        'thumb': thumb,
+        'poster': thumb,
+        'icon': ADDON_PATH + '/icon.png',
+        'fanart': ADDON_PATH + '/fanart.jpg',
+    })
     apply_info(list_item, title=title, genres=['Documentary'],
                season=season, episode=number)
     list_item.setProperty('IsPlayable', 'true')

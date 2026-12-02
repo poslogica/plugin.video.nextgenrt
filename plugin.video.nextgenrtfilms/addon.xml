@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<addon id="plugin.video.nextgenrtfilms" name="NextGen RT Films" version="1.0.66" provider-name="poslogica">
+<addon id="plugin.video.nextgenrtfilms" name="NextGen RT Films" version="1.0.67" provider-name="poslogica">
 	<requires>
 		<import addon="xbmc.python" version="3.0.1" />
 		<import addon="inputstream.adaptive" />
@@ -22,13 +22,18 @@ Users are responsible for ensuring their use complies with RT's terms of service
 			<icon>icon.png</icon>
 			<fanart>fanart.jpg</fanart>
 		</assets>
-		<news>[B]NextGen RT Films ChangeLog v1.0.66 - 2026-12-02[/B]
+		<news>[B]NextGen RT Films ChangeLog v1.0.67 - 2026-12-02[/B]
+- NEW: artwork - film rows show their real 16:9 still from rt.doc
+- NEW: opens on the latest films (with stills) plus an "All Films (A-Z)" entry for the full catalogue
+
+Full v1.0.66 list below.
+
+[B]NextGen RT Films ChangeLog v1.0.66 - 2026-12-02[/B]
 - FIX: the films JSON API no longer returns JSON (host now serves the rt.doc SPA); responses are validated before parsing
 - NEW: layered catalogue fallbacks - JSON API, then the /films listing, then sitemap.xml
 - NEW: local pagination when the flat fallback catalogue is used
 - FIX: report an upstream outage instead of silently showing an empty folder
 - FIX: unique labels for entries whose slug is empty
-- FIX: work on both Kodi 19 (setInfo) and Kodi 20+ (getVideoInfoTag)
-		</news>
+- FIX: work on both Kodi 19 (setInfo) and Kodi 20+ (getVideoInfoTag)</news>
 	</extension>
 </addon>

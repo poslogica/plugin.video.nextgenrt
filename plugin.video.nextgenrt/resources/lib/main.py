@@ -48,21 +48,28 @@ HTTP_TIMEOUT = 30
 #
 # The playlist is only a safety net: we always try to scrape it off the page
 # first so the addon keeps working when the CDN paths change.
+# (page url, string id, fallback label, known-good playlist, channel tile)
+#
+# The tile is a generated 640x360 image from resources/media/ (see
+# .devtools/make_channel_tiles.py). RT's per-language sites expose no usable
+# 16:9 channel artwork - only the English on-air page carries a live still, and
+# every other live-<lang>.jpeg 404s - so a uniform generated set is used instead
+# of a mix of differently sized logos.
 RT_STREAMS = [
     ('https://rt-english.com/on-air/', 32010, 'RT News - Global',
-     'https://rt-glb.rttv.com/dvr/rtnews/playlist.m3u8'),
+     'https://rt-glb.rttv.com/dvr/rtnews/playlist.m3u8', 'channel_global.png'),
     ('https://en.rtdoc.tv/live', 32012, 'RT News - Documentaries',
-     'https://rt-rtd.rttv.com/dvr/rtdoc/playlist.m3u8'),
+     'https://rt-rtd.rttv.com/dvr/rtdoc/playlist.m3u8', 'channel_docs.png'),
     ('https://actualidad-rt.com/en_vivo2', 32013, 'RT News - ESP',
-     'https://rt-esp.rttv.com/dvr/rtesp/playlist.m3u8'),
+     'https://rt-esp.rttv.com/dvr/rtesp/playlist.m3u8', 'channel_esp.png'),
     ('https://rtarabic.com/live/', 32014, 'RT News - ARAB',
-     'https://rt-arb.rttv.com/dvr/rtarab/playlist.m3u8'),
+     'https://rt-arb.rttv.com/dvr/rtarab/playlist.m3u8', 'channel_arab.png'),
     ('https://de-rt.com/livetv/', 32015, 'RT News - DE',
-     'https://rt-ger.rttv.com/dvr/rtdeutsch/playlist.m3u8'),
+     'https://rt-ger.rttv.com/dvr/rtdeutsch/playlist.m3u8', 'channel_de.png'),
     ('https://rtenfrancais.tv/en-direct/rt', 32016, 'RT News - FR',
-     'https://rt-fra.rttv.com/dvr/rtfrance/playlist.m3u8'),
+     'https://rt-fra.rttv.com/dvr/rtfrance/playlist.m3u8', 'channel_fr.png'),
     ('https://rt.rs/livetv/', 32017, 'RT News - RS',
-     'https://rt-srb.rttv.com/dvr/rtbalkan/playlist.m3u8'),
+     'https://rt-srb.rttv.com/dvr/rtbalkan/playlist.m3u8', 'channel_rs.png'),
 ]
 
 
@@ -237,10 +244,13 @@ def get_stream_url(page_url, fallback=None):
 
 def list_videos():
     """List the available RT live channels."""
-    for page_url, string_id, fallback_label, _playlist in RT_STREAMS:
+    for page_url, string_id, fallback_label, _playlist, tile in RT_STREAMS:
         label = ADDON.getLocalizedString(string_id) or fallback_label
         list_item = xbmcgui.ListItem(label=label)
+        tile_path = ADDON_PATH + '/resources/media/' + tile
         list_item.setArt({
+            'thumb': tile_path,
+            'poster': tile_path,
             'icon': ADDON_PATH + '/icon.png',
             'fanart': ADDON_PATH + '/fanart.jpg',
         })
@@ -256,7 +266,7 @@ def list_videos():
 def play_video(page_url):
     """Resolve a channel page and hand the playlist to Kodi."""
     fallback = None
-    for known_url, _sid, _label, playlist in RT_STREAMS:
+    for known_url, _sid, _label, playlist, _tile in RT_STREAMS:
         if known_url == page_url:
             fallback = playlist
             break

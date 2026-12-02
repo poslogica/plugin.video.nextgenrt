@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<addon id="plugin.video.nextgenrt" name="NextGen RT News" version="1.0.66" provider-name="poslogica">
+<addon id="plugin.video.nextgenrt" name="NextGen RT News" version="1.0.67" provider-name="poslogica">
 	<requires>
 		<import addon="xbmc.python" version="3.0.1" />
 		<import addon="inputstream.adaptive" />
@@ -20,14 +20,18 @@
 			<icon>icon.png</icon>
 			<fanart>fanart.jpg</fanart>
 		</assets>
-		<news>[B]NextGen RT News ChangeLog v1.0.66 - 2026-12-02[/B]
+		<news>[B]NextGen RT News ChangeLog v1.0.67 - 2026-12-02[/B]
+- NEW: artwork - each channel row now has a 16:9 channel tile (generated, see .devtools/make_channel_tiles.py)
+
+Full v1.0.66 list below.
+
+[B]NextGen RT News ChangeLog v1.0.66 - 2026-12-02[/B]
 - FIX: RT Doc live URL (rtd.rt.com/on-air/) now serves the rtdoc.tv homepage with no stream; switched to en.rtdoc.tv/live
 - FIX: removed the defunct "RT News - US" channel (RT America shut down in 2022; channel returns 404)
 - FIX: use the current canonical channel domains (rt-english.com, actualidad-rt.com, rtarabic.com, de-rt.com, rtenfrancais.tv, rt.rs)
 - FIX: fall back to a known-good playlist when the page cannot be scraped
 - FIX: URL-encode plugin parameters; handle gzip responses; add stream mime type
 - FIX: work on both Kodi 19 (setInfo) and Kodi 20+ (getVideoInfoTag)
-- FIX: addon.xml had a leading newline before the XML declaration, making it malformed
-		</news>
+- FIX: addon.xml had a leading newline before the XML declaration, making it malformed</news>
 	</extension>
 </addon>

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<addon id="plugin.video.nextgenpresstv" name="NextGen PressTV Documentaries" version="1.0.66" provider-name="poslogica">
+<addon id="plugin.video.nextgenpresstv" name="NextGen PressTV Documentaries" version="1.0.67" provider-name="poslogica">
 	<requires>
 		<import addon="xbmc.python" version="3.0.1" />
 		<import addon="inputstream.adaptive" />
@@ -20,14 +20,19 @@
 			<icon>icon.png</icon>
 			<fanart>fanart.jpg</fanart>
 		</assets>
-		<news>[B]NextGen PressTV Documentaries ChangeLog v1.0.66 - 2026-12-02[/B]
+		<news>[B]NextGen PressTV Documentaries ChangeLog v1.0.67 - 2026-12-02[/B]
+- NEW: artwork - documentary rows show their card image
+- FIX: titles now come from the card alt text instead of the URL slug
+
+Full v1.0.66 list below.
+
+[B]NextGen PressTV Documentaries ChangeLog v1.0.66 - 2026-12-02[/B]
 - FIX: presstv.ir was retired - its certificate expired 2026-11-22 and it redirects to presstv.co.uk; all URLs migrated
 - FIX: streams now resolve from video.presstv.co.uk (VOD) and live.presstv.co.uk (live); the old preview.presstv.ir MP4 host is gone
 - NEW: "Latest Documentaries" browse entry
 - FIX: playback now uses setResolvedUrl instead of PlayMedia, so the player gets a proper stream
 - FIX: tolerate sections that intermittently return HTTP 500
 - FIX: URL-encode plugin parameters; handle gzip responses; add stream mime type
-- FIX: work on both Kodi 19 (setInfo) and Kodi 20+ (getVideoInfoTag)
-		</news>
+- FIX: work on both Kodi 19 (setInfo) and Kodi 20+ (getVideoInfoTag)</news>
 	</extension>
 </addon>

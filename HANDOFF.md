@@ -12,6 +12,21 @@ Version bumped 1.0.65 → **1.0.66**; `addons.xml` + `.md5` regenerated.
 mid-session (~19:22 NZDT)**. All playback paths were then verified end to end.
 
 ## What changed
+- **v1.0.67 — artwork.** Every listing row now carries a thumbnail.
+  - `plugin.video.nextgenrttvseries` — series posters (18/18) and episode stills (10/10)
+    from the cards' `<img data-src="https://cdn.arteldoc.com/...">`.
+  - `plugin.video.nextgenpresstv` — `//cdn.presstv.co.uk/Photo/...` card images; the
+    card `alt` text is now the title (much better than the URL slug, e.g.
+    "Ajax Operation: The 1953 coup in Iran" instead of "Ajax Operation 1953").
+  - `plugin.video.nextgenrt` — 7 generated 640x360 channel tiles in
+    `resources/media/`, produced by `.devtools/make_channel_tiles.py`. RT exposes no
+    usable per-channel 16:9 art (only the English `live-en.jpeg` exists; every other
+    `live-<lang>.jpeg` 404s, and the `og:image` logos range from 150x150 to 1920x1080).
+  - `plugin.video.nextgenrtfilms` — real stills, but RT only server-renders ~37 film
+    cards and its "load more" pager is AJAX (`/listing/<id>/page_full_pagination.html`
+    returns one fixed card whatever `page`/`limit` is sent). So the addon now **opens on
+    "latest" films** (37/37 with stills) with an **"All Films (A-Z)"** entry for the full
+    377-film catalogue, which falls back to the addon fanart for older entries.
 - `plugin.video.nextgenrt/resources/lib/main.py` — RT News channels.
 - `plugin.video.nextgenrtfilms/resources/lib/main.py` — film catalogue.
 - `plugin.video.nextgenrttvseries/resources/lib/main.py` — series/episodes.

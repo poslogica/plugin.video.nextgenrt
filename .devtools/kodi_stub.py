@@ -184,9 +184,12 @@ def run_addon(addon_root, argv_tail):
 
 
 def summary(state):
+    thumbs = [i['item'].art.get('thumb', '') for i in state['items']]
     return {
         'ended': state['ended'],
         'items': len(state['items']),
+        'with_thumb': sum(1 for t in thumbs if t),
+        'thumb_sample': [t.rsplit('/', 1)[-1][:52] for t in thumbs if t][:3],
         'first_labels': [i['label'] for i in state['items'][:8]],
         'resolved': (state['resolved'] or {}).get('ok'),
         'notifications': state['notifications'],

@@ -244,36 +244,49 @@ def _films_from_listing_html(html):
     return films
 
 
-def _listing_titles(html):
-    """Map slug -> real title from the /films cards.
+def _listing_meta(html):
+    """Map slug -> {'title':..., 'thumb':...} from the /films cards.
 
     Each card is rendered twice: a desktop variant (``dcard-title``) holding a
     clickbait headline, and a mobile variant (``mcard-title``) holding the real
     programme title. Prefer the latter.
+
+    Artwork sits in the card's ``<figure>`` as a lazy-loaded
+    ``<img data-src="https://cdn.arteldoc.com/images/...">`` (352x198, 16:9).
 
     The listing only server-renders one page of films (37 at time of writing) and
     its "load more" button is AJAX, so ``?page=N`` returns identical markup. This
     map is therefore used to *enrich* the full sitemap catalogue rather than to
     enumerate it.
     """
-    titles = {}
+    meta = {}
+
+    # Artwork first: pair each film link with the image inside the same card.
+    for block in re.findall(r'(?s)<article[^>]*>(.*?)</article>', html):
+        link = re.search(r'/films/([0-9][^"\'/>?#]*)', block)
+        image = re.search(r'<img[^>]+data-src=["\']([^"\']+)["\']', block)
+        if not link:
+            continue
+        entry = meta.setdefault(link.group(1), {})
+        if image and not entry.get('thumb'):
+            entry['thumb'] = image.group(1)
+
+    # Titles: dcard first, then mcard so the mobile (real) title wins.
     pattern = re.compile(
         r'class="[^"]*?(mcard|dcard)-title[^"]*"[^>]*>'
         r'\s*<a[^>]+href=["\'][^"\']*?/films/([0-9][^"\'/>?#]*)[^"\']*["\'][^>]*>'
         r'(.*?)</a>',
         re.DOTALL | re.IGNORECASE)
-
-    # Second pass wins, so run dcard first and mcard second.
     for wanted in ('dcard', 'mcard'):
         for variant, slug, inner in pattern.findall(html):
             if variant.lower() != wanted:
                 continue
             title = _text_of(inner)
             if title and len(title) > 1:
-                titles[slug] = title
+                meta.setdefault(slug, {})['title'] = title
 
-    log('Listing supplied real titles for %d films' % len(titles))
-    return titles
+    log('Listing supplied metadata for %d films' % len(meta))
+    return meta
 
 
 def _text_of(fragment):
@@ -349,14 +362,16 @@ def collect_films(page):
 
     html = fetch_text(FILMS_PAGE_URL)
     if html:
-        titles = _listing_titles(html)
+        meta = _listing_meta(html)
         for film in _films_from_listing_html(html):
             add(film)
-        for slug, title in titles.items():
-            if slug in merged:
-                merged[slug]['title'] = title
-    else:
-        titles = {}
+        for slug, entry in meta.items():
+            if slug not in merged:
+                continue
+            if entry.get('title'):
+                merged[slug]['title'] = entry['title']
+            if entry.get('thumb'):
+                merged[slug]['thumbnail'] = entry['thumb']
 
     catalogue = [merged[slug] for slug in order]
     if not catalogue:
@@ -371,7 +386,72 @@ def collect_films(page):
 # Directory
 # ---------------------------------------------------------------------------
 
-def list_films(page=1):
+def _add_film_item(film):
+    list_item = xbmcgui.ListItem(label=film['title'])
+    apply_info(list_item, title=film['title'], plot=film.get('plot') or None,
+               genres=[film['genre']] if film.get('genre') else ['Documentary'])
+    # Films the listing page exposes get their real 16:9 still; older
+    # sitemap-only entries (the listing's pager is AJAX, so it cannot be paged)
+    # fall back to the addon fanart so every row has a thumbnail of equal shape.
+    thumb = film.get('thumbnail') or (ADDON_PATH + '/fanart.jpg')
+    list_item.setArt({'thumb': thumb,
+                      'poster': thumb,
+                      'icon': ADDON_PATH + '/icon.png',
+                      'fanart': ADDON_PATH + '/fanart.jpg'})
+    list_item.setProperty('IsPlayable', 'true')
+    xbmcplugin.addDirectoryItem(
+        handle=HANDLE, url=build_url(action='play', url=film['url']),
+        listitem=list_item, isFolder=False)
+
+
+def _latest_films():
+    """Films the /films page renders, with their real titles and stills."""
+    html = fetch_text(FILMS_PAGE_URL)
+    if not html:
+        return []
+
+    films = _films_from_listing_html(html)
+    meta = _listing_meta(html)
+    for film in films:
+        entry = meta.get(_slug_of(film), {})
+        if entry.get('title'):
+            film['title'] = entry['title']
+        if entry.get('thumb'):
+            film['thumbnail'] = entry['thumb']
+
+    films = [film for film in films if film['title']]
+    films.sort(key=lambda film: film['title'].lower())
+    return films
+
+
+def list_latest():
+    """Default view: the newest films, mirroring rt.doc's own /films page."""
+    films = _latest_films()
+
+    if not films:
+        log('Latest listing unavailable - falling back to the full catalogue',
+            xbmc.LOGWARNING)
+        list_all(1)
+        return
+
+    log('Showing %d latest films' % len(films))
+    for film in films:
+        _add_film_item(film)
+
+    browse = xbmcgui.ListItem(label='[COLOR yellow]All Films (A-Z) →[/COLOR]')
+    browse.setArt({'thumb': ADDON_PATH + '/fanart.jpg',
+                   'poster': ADDON_PATH + '/fanart.jpg',
+                   'icon': ADDON_PATH + '/icon.png',
+                   'fanart': ADDON_PATH + '/fanart.jpg'})
+    xbmcplugin.addDirectoryItem(
+        handle=HANDLE, url=build_url(action='list', page=1),
+        listitem=browse, isFolder=True)
+
+    xbmcplugin.endOfDirectory(HANDLE)
+
+
+def list_all(page=1):
+    """The full catalogue (sitemap union listing), paginated locally."""
     try:
         page = max(1, int(page))
     except (TypeError, ValueError):
@@ -396,21 +476,7 @@ def list_films(page=1):
            pagination['total_entries']))
 
     for film in films:
-        list_item = xbmcgui.ListItem(label=film['title'])
-        apply_info(list_item, title=film['title'], plot=film.get('plot') or None,
-                   genres=[film['genre']] if film.get('genre') else ['Documentary'])
-        if film.get('thumbnail'):
-            list_item.setArt({'thumb': film['thumbnail'],
-                              'poster': film['thumbnail'],
-                              'icon': ADDON_PATH + '/icon.png',
-                              'fanart': ADDON_PATH + '/fanart.jpg'})
-        else:
-            list_item.setArt({'icon': ADDON_PATH + '/icon.png',
-                              'fanart': ADDON_PATH + '/fanart.jpg'})
-        list_item.setProperty('IsPlayable', 'true')
-        xbmcplugin.addDirectoryItem(
-            handle=HANDLE, url=build_url(action='play', url=film['url']),
-            listitem=list_item, isFolder=False)
+        _add_film_item(film)
 
     current_page = pagination['current_page']
     last_page = pagination['last_page']
@@ -560,9 +626,9 @@ def run():
         if action == 'play' and params.get('url'):
             play_video(params['url'])
         elif action == 'list':
-            list_films(params.get('page', 1))
+            list_all(params.get('page', 1))
         else:
-            list_films(1)
+            list_latest()
     except Exception as exc:
         log('Unhandled error: %s' % exc, xbmc.LOGERROR)
         log(traceback.format_exc(), xbmc.LOGERROR)
