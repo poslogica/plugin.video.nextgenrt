@@ -244,6 +244,42 @@ def _films_from_listing_html(html):
     return films
 
 
+def _listing_titles(html):
+    """Map slug -> real title from the /films cards.
+
+    Each card is rendered twice: a desktop variant (``dcard-title``) holding a
+    clickbait headline, and a mobile variant (``mcard-title``) holding the real
+    programme title. Prefer the latter.
+
+    The listing only server-renders one page of films (37 at time of writing) and
+    its "load more" button is AJAX, so ``?page=N`` returns identical markup. This
+    map is therefore used to *enrich* the full sitemap catalogue rather than to
+    enumerate it.
+    """
+    titles = {}
+    pattern = re.compile(
+        r'class="[^"]*?(mcard|dcard)-title[^"]*"[^>]*>'
+        r'\s*<a[^>]+href=["\'][^"\']*?/films/([0-9][^"\'/>?#]*)[^"\']*["\'][^>]*>'
+        r'(.*?)</a>',
+        re.DOTALL | re.IGNORECASE)
+
+    # Second pass wins, so run dcard first and mcard second.
+    for wanted in ('dcard', 'mcard'):
+        for variant, slug, inner in pattern.findall(html):
+            if variant.lower() != wanted:
+                continue
+            title = _text_of(inner)
+            if title and len(title) > 1:
+                titles[slug] = title
+
+    log('Listing supplied real titles for %d films' % len(titles))
+    return titles
+
+
+def _text_of(fragment):
+    return re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', ' ', fragment)).strip()
+
+
 def _films_from_sitemap(html):
     """Every /films/ entry in sitemap.xml."""
     films = []
@@ -262,38 +298,73 @@ def _films_from_sitemap(html):
         })
 
     log('Sitemap source: %d films' % len(films))
-    films.sort(key=lambda film: film['title'].lower())
     return films
 
 
+def _paginate(films, page):
+    total = len(films)
+    last_page = max(1, (total + FALLBACK_PAGE_SIZE - 1) // FALLBACK_PAGE_SIZE)
+    page = min(max(1, page), last_page)
+    start = (page - 1) * FALLBACK_PAGE_SIZE
+    return films[start:start + FALLBACK_PAGE_SIZE], {
+        'current_page': page,
+        'last_page': last_page,
+        'total_entries': total,
+    }
+
+
+def _slug_of(film):
+    return film['url'].rsplit('/films/', 1)[-1]
+
+
 def collect_films(page):
-    """Return (films_for_page, pagination) using the best available source."""
+    """Return (films_for_page, pagination) from the union of available sources.
+
+    Neither catalogue source is complete on its own:
+      * sitemap.xml lists ~340 films but is stale - it stops at film id ~735
+        while the site is publishing ids around 3395;
+      * the /films listing server-renders only the newest ~37 and its pager is
+        AJAX, so ``?page=N`` returns identical markup.
+
+    So the two are merged by slug. The listing also carries the real programme
+    titles, which are used wherever both sources know a film.
+    """
     films, pagination = _films_from_json(page)
     if films:
         return films, pagination
 
-    html = fetch_text(FILMS_PAGE_URL)
-    if html:
-        films = _films_from_listing_html(html)
-        if films:
-            return films, {'current_page': 1, 'last_page': 1,
-                           'total_entries': len(films)}
+    merged = {}
+    order = []
+
+    def add(film):
+        slug = _slug_of(film)
+        if slug not in merged:
+            merged[slug] = film
+            order.append(slug)
 
     sitemap = fetch_text(SITEMAP_URL)
     if sitemap:
-        all_films = _films_from_sitemap(sitemap)
-        if all_films:
-            total = len(all_films)
-            last_page = max(1, (total + FALLBACK_PAGE_SIZE - 1) // FALLBACK_PAGE_SIZE)
-            page = min(max(1, page), last_page)
-            start = (page - 1) * FALLBACK_PAGE_SIZE
-            return all_films[start:start + FALLBACK_PAGE_SIZE], {
-                'current_page': page,
-                'last_page': last_page,
-                'total_entries': total,
-            }
+        for film in _films_from_sitemap(sitemap):
+            add(film)
 
-    return [], {'current_page': 1, 'last_page': 1, 'total_entries': 0}
+    html = fetch_text(FILMS_PAGE_URL)
+    if html:
+        titles = _listing_titles(html)
+        for film in _films_from_listing_html(html):
+            add(film)
+        for slug, title in titles.items():
+            if slug in merged:
+                merged[slug]['title'] = title
+    else:
+        titles = {}
+
+    catalogue = [merged[slug] for slug in order]
+    if not catalogue:
+        return [], {'current_page': 1, 'last_page': 1, 'total_entries': 0}
+
+    catalogue.sort(key=lambda film: film['title'].lower())
+    log('Catalogue union: %d films' % len(catalogue))
+    return _paginate(catalogue, page)
 
 
 # ---------------------------------------------------------------------------

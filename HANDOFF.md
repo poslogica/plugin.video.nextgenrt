@@ -6,11 +6,10 @@ working on branch **`improve_rt`** (tracks `origin/feat/improve_rt`).
 Scope requested by the user: **all addons in the repo**, with TV Series suspected broken.
 
 ## Status
-✅ **Audit complete, fixed, committed and pushed (`7307368` on `origin/feat/improve_rt`).**
-All four content addons fixed and verified against the live upstreams (2026-12-02).
+✅ **Audit complete, fixed, and fully verified — including playback — against live upstreams.**
 Version bumped 1.0.65 → **1.0.66**; `addons.xml` + `.md5` regenerated.
-⚠️ rtdoc.tv itself is currently down (HTTP 500 on all content pages), so film/episode
-*playback* is the one path that cannot be verified until RT fixes their backend.
+ℹ️ rtdoc.tv was returning HTTP 500 on every content page during the audit and **recovered
+mid-session (~19:22 NZDT)**. All playback paths were then verified end to end.
 
 ## What changed
 - `plugin.video.nextgenrt/resources/lib/main.py` — RT News channels.
@@ -38,10 +37,17 @@ Version bumped 1.0.65 → **1.0.66**; `addons.xml` + `.md5` regenerated.
    slider's own `aria-label`; `sitemap.xml` fallback for the series list.
    Verified against archived pages: 1-season (10 eps), 2-season (20/100), 3-season (11/8/20).
 
-2. **RT Films' JSON API is gone.** `rtd.rt.com/films/?json=true…` used to return
-   JSON; it now returns the rt.doc SPA as `text/html`, so `json.loads()` threw and
-   the folder came up empty. → Response validated before parsing; falls back to
-   scraping `/films`, then to `sitemap.xml` (340 films, locally paginated).
+2. **RT Films had no complete catalogue source.** The original JSON endpoint
+   (`rtd.rt.com/films/?json=true…`) no longer returns JSON — it now serves the
+   rt.doc SPA as `text/html`, so `json.loads()` threw and the folder came up
+   empty. Worse, neither remaining source is complete:
+   `sitemap.xml` lists ~340 films but is **stale** (highest film id ~735 while
+   the site publishes ~3395), and the `/films` listing server-renders only the
+   newest ~37 — its pager is AJAX, so `?page=N` returns byte-identical markup.
+   A pure-sitemap or pure-listing scrape therefore hides films either way.
+   → Response is validated before parsing, and the catalogue is a **union by
+   slug** (377 films, 7 pages) with the listing's real programme titles layered
+   on top.
 
 3. **PressTV moved domains.** `presstv.ir` was retired: its certificate
    (`CN=presstv.co.uk`) **expired 2026-11-22** and every request fails TLS
@@ -73,20 +79,20 @@ Version bumped 1.0.65 → **1.0.66**; `addons.xml` + `.md5` regenerated.
 - RT News: all **7** channels resolve a live `#EXTM3U` playlist (scraped, not just the fallback).
 - PressTV: root menu 9 items; section 601 → 9 docs; `/doc` → 30 docs; live and VOD
   resolve; VOD master has 4 variants and a `media_*.ts` segment returns 200 (MPEG-TS).
-- RT Films: 340 films over 6 pages via sitemap fallback; page 1/2/6 render 61/62/41 items.
+- RT Films: **377 films over 7 pages** (sitemap ∪ listing, 0 duplicates), real titles applied.
+- Playback matrix, all `ok=True`: PressTV VOD + live, RT News Global + Documentaries,
+  RT Films, TV Series episode.
 - TV Series: 12 series from sitemap (site index is empty); season parsing validated
   on 5 archived pages.
 - All four: `py_compile` clean, run clean under both the Kodi 20 and Kodi 19 stub paths.
 - All `addon.xml` and `addons.xml` are well-formed; `addons.xml.md5` matches.
 
 ## Next steps
-1. ⚠️ **rtdoc.tv is currently down upstream** — every `/films`, `/episodes`,
-   `/serials/<slug>` and `/search/site` page returns **HTTP 500** (Go panic:
-   nil `*elastic.Client`). Only `/`, `/films`, `/serials`, `/live` and
-   `sitemap.xml` still answer 200, and `/serials` renders empty. So film/episode
-   *playback* cannot be verified end-to-end until RT fixes their backend. The
-   addons now report this clearly instead of showing empty folders.
-   Re-check with `.devtools/smoke_test.py`.
+1. ✅ **rtdoc.tv recovered** and every playback path is verified: RT Films and TV
+   Series episodes resolve to `cdn.arteldoc.com/m3u8/…` playlists that return real
+   `media_*.ts` segments (~105 KB each). If the 500s come back (Go panic on a nil
+   `*elastic.Client`), the addons report it instead of showing an empty folder.
+   Re-check any time with `.devtools/smoke_test.py`.
 2. ✅ Pushed — `improve_rt` is at `7307368` on `origin/feat/improve_rt`.
    To release: merge into `main`. The `auto-release` workflow only runs on `main`;
    it bumps the patch again, builds the four zips, publishes a GitHub release and
