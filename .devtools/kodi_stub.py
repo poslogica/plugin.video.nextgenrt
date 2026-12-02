@@ -180,7 +180,7 @@ def install(addon_path, addon_id='test.addon', strings=None):
 
     class _File(object):
         def __init__(self, path, mode='r'):
-            self._f = open(path, mode if 'b' in mode else mode)
+            self._f = open(path, mode if 'b' in mode else mode + 'b')
 
         def write(self, data):
             if isinstance(data, str):
@@ -188,7 +188,8 @@ def install(addon_path, addon_id='test.addon', strings=None):
             self._f.write(data)
 
         def read(self):
-            return self._f.read()
+            data = self._f.read()
+            return data.decode('utf-8') if isinstance(data, bytes) else data
 
         def close(self):
             self._f.close()

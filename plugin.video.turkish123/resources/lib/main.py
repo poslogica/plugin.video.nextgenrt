@@ -408,6 +408,16 @@ def api_get(endpoint, **params):
     return payload
 
 
+def best_thumb(snippet):
+    """Largest thumbnail URL in a snippet (maxres > standard > high > ...)."""
+    thumbs = (snippet or {}).get('thumbnails') or {}
+    for size in ('maxres', 'standard', 'high', 'medium', 'default'):
+        entry = thumbs.get(size) or {}
+        if entry.get('url'):
+            return entry['url']
+    return ''
+
+
 def api_playlists(channel_id):
     """Every playlist of a channel (1 unit)."""
     payload = api_get('playlists', part='snippet,contentDetails',
@@ -425,7 +435,7 @@ def api_playlists(channel_id):
             'id': item.get('id'),
             'title': title,
             'count': (item.get('contentDetails') or {}).get('itemCount') or 0,
-            'thumb': (((snippet.get('thumbnails') or {}).get('high')) or {}).get('url', ''),
+            'thumb': best_thumb(snippet),
         })
     return out
 
@@ -451,6 +461,7 @@ def api_playlist_videos(playlist_id, max_pages=12):
             if not video_id or not title:
                 continue
             videos.append({'id': video_id, 'title': title,
+                           'thumb': best_thumb(snippet),
                            'published': snippet.get('publishedAt') or ''})
 
         token = payload.get('nextPageToken')
@@ -622,7 +633,8 @@ def episodes_of(channel_id):
 def _add_video(video, channel_name):
     title = video['title']
     english = video.get('english')
-    thumb = 'https://i.ytimg.com/vi/%s/hqdefault.jpg' % video['id']
+    thumb = (video.get('thumb')
+             or 'https://i.ytimg.com/vi/%s/hqdefault.jpg' % video['id'])
 
     list_item = xbmcgui.ListItem(label=title)
     list_item.setArt({'thumb': thumb, 'poster': thumb,
@@ -753,10 +765,71 @@ def _write_cache(shows):
     try:
         handle = xbmcvfs.File(_cache_path(), 'w')
         handle.write(json.dumps({'version': SHOW_CACHE_VERSION,
-                                 'time': time.time(), 'shows': shows}))
+                                 'time': time.time(),
+                                 'shows': shows}).encode('utf-8'))
         handle.close()
     except Exception as exc:
         log('Could not write cache: %s' % exc, xbmc.LOGWARNING)
+
+
+EPISODE_CACHE_VERSION = 1
+
+
+def _episode_cache_path():
+    folder = xbmcvfs.translatePath(
+        'special://profile/addon_data/%s/' % ADDON.getAddonInfo('id'))
+    if not xbmcvfs.exists(folder):
+        xbmcvfs.mkdirs(folder)
+    return folder + 'episodes_cache.json'
+
+
+def _read_episode_cache():
+    try:
+        handle = xbmcvfs.File(_episode_cache_path())
+        raw = handle.read()
+        handle.close()
+        data = json.loads(raw)
+        if data.get('version') != EPISODE_CACHE_VERSION:
+            return {}
+        return data.get('playlists') or {}
+    except Exception:
+        return {}
+
+
+def _write_episode_cache(playlists):
+    try:
+        handle = xbmcvfs.File(_episode_cache_path(), 'w')
+        handle.write(json.dumps({'version': EPISODE_CACHE_VERSION,
+                                 'playlists': playlists}).encode('utf-8'))
+        handle.close()
+    except Exception as exc:
+        log('Could not write episode cache: %s' % exc, xbmc.LOGWARNING)
+
+
+def cached_episodes(playlist_id, refresh=False):
+    """Episode list for a playlist, cached per playlist id.
+
+    A long-running show is 20+ API pages; without this every open re-fetched the
+    whole thing (Elif: 1060 episodes = 22 units and several seconds).
+    """
+    store = _read_episode_cache()
+    entry = store.get(playlist_id)
+
+    if entry and not refresh:
+        if time.time() - entry.get('time', 0) <= CACHE_MINUTES * 60:
+            log('Episode cache hit for %s (%d episodes)'
+                % (playlist_id, len(entry.get('items') or [])))
+            return entry.get('items') or []
+
+    items = api_playlist_videos(playlist_id)
+    if items:
+        store[playlist_id] = {'time': time.time(), 'items': items}
+        # keep the cache from growing forever
+        if len(store) > 40:
+            oldest = sorted(store.items(), key=lambda kv: kv[1].get('time', 0))
+            store = dict(oldest[-40:])
+        _write_episode_cache(store)
+    return items
 
 
 def crawl_shows(force=False):
@@ -964,6 +1037,20 @@ def crawl_playlist_shows():
     return shows
 
 
+def cache_age_minutes():
+    """Age of the cached index in minutes, or None when there is no cache."""
+    try:
+        handle = xbmcvfs.File(_cache_path())
+        raw = handle.read()
+        handle.close()
+        data = json.loads(raw)
+        if data.get('version') != SHOW_CACHE_VERSION:
+            return None
+        return int((time.time() - data.get('time', 0)) / 60)
+    except Exception:
+        return None
+
+
 def load_index(force=False):
     """Show index, from the API when a key is configured."""
     if api_available():
@@ -1027,13 +1114,14 @@ def show_episodes(key):
         return
 
     if bucket.get('playlist'):
-        videos = api_playlist_videos(bucket['playlist'])
+        videos = cached_episodes(bucket['playlist'])
         episodes = []
         for index, video in enumerate(videos, start=1):
             parsed = parse_episode(video['title']) or {}
             episodes.append({
                 'id': video['id'],
                 'title': video['title'],
+                'thumb': video.get('thumb') or '',
                 'number': parsed.get('number') or index,
                 'english': parsed.get('english', bool(ENGLISH_MARK.search(video['title']))),
                 'channel': bucket.get('channel') or bucket['name'],
@@ -1057,6 +1145,10 @@ def show_episodes(key):
 
 
 def refresh_shows():
+    try:
+        _write_episode_cache({})
+    except Exception:
+        pass
     shows = load_index(force=True)
     notify('Re-crawled YouTube: %d shows.' % len(shows))
     list_shows()
@@ -1156,12 +1248,18 @@ def play_video(video_id):
 # ---------------------------------------------------------------------------
 
 def show_root():
+    age = cache_age_minutes()
+    if age is None:
+        refresh_label = 'Refresh YouTube Index (no cache yet)'
+    else:
+        refresh_label = 'Refresh YouTube Index (cached %d min ago)' % age
+
     entries = [
         (32010, 'Shows (grouped)', build_url(action='shows')),
         (32011, 'Search', build_url(action='search')),
         (32012, 'Browse Channels', build_url(action='browse')),
         (32013, 'Newest Episodes', build_url(action='newest')),
-        (32014, 'Refresh YouTube Index', build_url(action='refresh')),
+        (32014, refresh_label, build_url(action='refresh')),
     ]
 
     for string_id, fallback, url in entries:
@@ -1224,12 +1322,18 @@ if __name__ == '__main__':
 # ---------------------------------------------------------------------------
 
 def show_root():
+    age = cache_age_minutes()
+    if age is None:
+        refresh_label = 'Refresh YouTube Index (no cache yet)'
+    else:
+        refresh_label = 'Refresh YouTube Index (cached %d min ago)' % age
+
     entries = [
         (32010, 'Shows (grouped)', build_url(action='shows')),
         (32011, 'Search', build_url(action='search')),
         (32012, 'Browse Channels', build_url(action='browse')),
         (32013, 'Newest Episodes', build_url(action='newest')),
-        (32014, 'Refresh YouTube Index', build_url(action='refresh')),
+        (32014, refresh_label, build_url(action='refresh')),
     ]
 
     for string_id, fallback, url in entries:

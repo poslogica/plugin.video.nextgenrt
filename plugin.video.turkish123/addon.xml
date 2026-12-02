@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<addon id="plugin.video.turkish123" name="Turkish Dizi" version="3.2.1" provider-name="poslogica">
+<addon id="plugin.video.turkish123" name="Turkish Dizi" version="3.2.2" provider-name="poslogica">
 	<requires>
 		<import addon="xbmc.python" version="3.0.1" />
 		<import addon="plugin.video.youtube" />
@@ -22,7 +22,12 @@ Users are responsible for ensuring their use complies with the relevant terms of
 			<icon>icon.png</icon>
 			<fanart>fanart.jpg</fanart>
 		</assets>
-		<news>[B]Turkish Dizi ChangeLog v3.2.1 - 2026-12-02[/B]
+		<news>[B]Turkish Dizi ChangeLog v3.2.2 - 2026-12-02[/B]
+- FIX: caching never worked - xbmcvfs.File.write needs bytes, we passed str, so every write was silently swallowed and every visit re-crawled. Index 5.1s -> 0.00s cached; a 521-episode show 7.0s -> 0.00s.
+- NEW: show and episode artwork from the API (largest available thumbnail), with the YouTube thumbnail as fallback.
+- The root menu now shows the index cache age, e.g. "Refresh YouTube Index (cached 12 min ago)".
+
+[B]Turkish Dizi ChangeLog v3.2.1 - 2026-12-02[/B]
 - API mode now returns a clean index: 312 shows (was 418 with duplicates). Per-season playlists, scene/summary playlists and generic names ("All", "Top 10") are filtered, and article/season variants of the same title collapse onto one show.
 - Verified with a real key: Elif 1060 episodes, Kuma 521, Payitaht Abdulhamid 450, Kertenkele 343.
 
