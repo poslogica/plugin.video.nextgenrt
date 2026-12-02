@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<addon id="plugin.video.nextgenrtfilms" name="NextGen RT Films" version="1.0.67" provider-name="poslogica">
+<addon id="plugin.video.nextgenrtfilms" name="NextGen RT Films" version="1.0.68" provider-name="poslogica">
 	<requires>
 		<import addon="xbmc.python" version="3.0.1" />
 		<import addon="inputstream.adaptive" />
@@ -22,7 +22,10 @@ Users are responsible for ensuring their use complies with RT's terms of service
 			<icon>icon.png</icon>
 			<fanart>fanart.jpg</fanart>
 		</assets>
-		<news>[B]NextGen RT Films ChangeLog v1.0.67 - 2026-12-02[/B]
+		<news>[B]NextGen RT Films ChangeLog v1.0.68 - 2026-12-02[/B]
+- NEW: distinct on-brand icon and fanart (rt.doc wordmark + FILMS badge)
+
+[B]NextGen RT Films ChangeLog v1.0.67 - 2026-12-02[/B]
 - NEW: artwork - film rows show their real 16:9 still from rt.doc
 - NEW: opens on the latest films (with stills) plus an "All Films (A-Z)" entry for the full catalogue
 

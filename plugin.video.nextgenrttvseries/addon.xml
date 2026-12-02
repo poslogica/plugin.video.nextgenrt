@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<addon id="plugin.video.nextgenrttvseries" name="NextGen RT TV Series" version="1.0.67" provider-name="poslogica">
+<addon id="plugin.video.nextgenrttvseries" name="NextGen RT TV Series" version="1.0.68" provider-name="poslogica">
 	<requires>
 		<import addon="xbmc.python" version="3.0.1" />
 		<import addon="inputstream.adaptive" />
@@ -22,7 +22,10 @@ Users are responsible for ensuring their use complies with RT's terms of service
 			<icon>icon.png</icon>
 			<fanart>fanart.jpg</fanart>
 		</assets>
-		<news>[B]NextGen RT TV Series ChangeLog v1.0.67 - 2026-12-02[/B]
+		<news>[B]NextGen RT TV Series ChangeLog v1.0.68 - 2026-12-02[/B]
+- NEW: distinct on-brand icon and fanart (rt.doc wordmark + SERIES badge, inverted palette)
+
+[B]NextGen RT TV Series ChangeLog v1.0.67 - 2026-12-02[/B]
 - NEW: artwork - series rows show their poster, episode rows show the episode still
 
 Full v1.0.66 list below.

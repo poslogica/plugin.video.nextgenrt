@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<addon id="plugin.video.nextgenpresstv" name="NextGen PressTV Documentaries" version="1.0.67" provider-name="poslogica">
+<addon id="plugin.video.nextgenpresstv" name="NextGen PressTV Documentaries" version="1.0.68" provider-name="poslogica">
 	<requires>
 		<import addon="xbmc.python" version="3.0.1" />
 		<import addon="inputstream.adaptive" />
@@ -20,7 +20,10 @@
 			<icon>icon.png</icon>
 			<fanart>fanart.jpg</fanart>
 		</assets>
-		<news>[B]NextGen PressTV Documentaries ChangeLog v1.0.67 - 2026-12-02[/B]
+		<news>[B]NextGen PressTV Documentaries ChangeLog v1.0.68 - 2026-12-02[/B]
+- NEW: distinct on-brand icon and fanart (PressTV navy + teal globe mark)
+
+[B]NextGen PressTV Documentaries ChangeLog v1.0.67 - 2026-12-02[/B]
 - NEW: artwork - documentary rows show their card image
 - FIX: titles now come from the card alt text instead of the URL slug
 

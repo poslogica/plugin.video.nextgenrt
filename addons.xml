@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <addons>
-	<addon id="plugin.video.nextgenrt" name="NextGen RT News" version="1.0.67" provider-name="poslogica">
+	<addon id="plugin.video.nextgenrt" name="NextGen RT News" version="1.0.68" provider-name="poslogica">
 		<requires>
 			<import addon="xbmc.python" version="3.0.1" />
 			<import addon="inputstream.adaptive" />
@@ -21,7 +21,10 @@
 				<icon>icon.png</icon>
 				<fanart>fanart.jpg</fanart>
 			</assets>
-			<news>[B]NextGen RT News ChangeLog v1.0.67 - 2026-12-02[/B]
+			<news>[B]NextGen RT News ChangeLog v1.0.68 - 2026-12-02[/B]
+	- NEW: distinct on-brand icon and fanart (RT green + black RT logotype, matching rt-english.com)
+	
+	[B]NextGen RT News ChangeLog v1.0.67 - 2026-12-02[/B]
 	- NEW: artwork - each channel row now has a 16:9 channel tile (generated, see .devtools/make_channel_tiles.py)
 	
 	Full v1.0.66 list below.
@@ -37,7 +40,7 @@
 		</extension>
 	</addon>
 
-	<addon id="plugin.video.nextgenrttvseries" name="NextGen RT TV Series" version="1.0.67" provider-name="poslogica">
+	<addon id="plugin.video.nextgenrttvseries" name="NextGen RT TV Series" version="1.0.68" provider-name="poslogica">
 		<requires>
 			<import addon="xbmc.python" version="3.0.1" />
 			<import addon="inputstream.adaptive" />
@@ -60,7 +63,10 @@
 				<icon>icon.png</icon>
 				<fanart>fanart.jpg</fanart>
 			</assets>
-			<news>[B]NextGen RT TV Series ChangeLog v1.0.67 - 2026-12-02[/B]
+			<news>[B]NextGen RT TV Series ChangeLog v1.0.68 - 2026-12-02[/B]
+	- NEW: distinct on-brand icon and fanart (rt.doc wordmark + SERIES badge, inverted palette)
+	
+	[B]NextGen RT TV Series ChangeLog v1.0.67 - 2026-12-02[/B]
 	- NEW: artwork - series rows show their poster, episode rows show the episode still
 	
 	Full v1.0.66 list below.
@@ -75,7 +81,7 @@
 		</extension>
 	</addon>
 
-	<addon id="plugin.video.nextgenpresstv" name="NextGen PressTV Documentaries" version="1.0.67" provider-name="poslogica">
+	<addon id="plugin.video.nextgenpresstv" name="NextGen PressTV Documentaries" version="1.0.68" provider-name="poslogica">
 		<requires>
 			<import addon="xbmc.python" version="3.0.1" />
 			<import addon="inputstream.adaptive" />
@@ -96,7 +102,10 @@
 				<icon>icon.png</icon>
 				<fanart>fanart.jpg</fanart>
 			</assets>
-			<news>[B]NextGen PressTV Documentaries ChangeLog v1.0.67 - 2026-12-02[/B]
+			<news>[B]NextGen PressTV Documentaries ChangeLog v1.0.68 - 2026-12-02[/B]
+	- NEW: distinct on-brand icon and fanart (PressTV navy + teal globe mark)
+	
+	[B]NextGen PressTV Documentaries ChangeLog v1.0.67 - 2026-12-02[/B]
 	- NEW: artwork - documentary rows show their card image
 	- FIX: titles now come from the card alt text instead of the URL slug
 	
@@ -113,7 +122,7 @@
 		</extension>
 	</addon>
 
-	<addon id="plugin.video.nextgenrtfilms" name="NextGen RT Films" version="1.0.67" provider-name="poslogica">
+	<addon id="plugin.video.nextgenrtfilms" name="NextGen RT Films" version="1.0.68" provider-name="poslogica">
 		<requires>
 			<import addon="xbmc.python" version="3.0.1" />
 			<import addon="inputstream.adaptive" />
@@ -136,7 +145,10 @@
 				<icon>icon.png</icon>
 				<fanart>fanart.jpg</fanart>
 			</assets>
-			<news>[B]NextGen RT Films ChangeLog v1.0.67 - 2026-12-02[/B]
+			<news>[B]NextGen RT Films ChangeLog v1.0.68 - 2026-12-02[/B]
+	- NEW: distinct on-brand icon and fanart (rt.doc wordmark + FILMS badge)
+	
+	[B]NextGen RT Films ChangeLog v1.0.67 - 2026-12-02[/B]
 	- NEW: artwork - film rows show their real 16:9 still from rt.doc
 	- NEW: opens on the latest films (with stills) plus an "All Films (A-Z)" entry for the full catalogue
 	

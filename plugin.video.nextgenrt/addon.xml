@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<addon id="plugin.video.nextgenrt" name="NextGen RT News" version="1.0.67" provider-name="poslogica">
+<addon id="plugin.video.nextgenrt" name="NextGen RT News" version="1.0.68" provider-name="poslogica">
 	<requires>
 		<import addon="xbmc.python" version="3.0.1" />
 		<import addon="inputstream.adaptive" />
@@ -20,7 +20,10 @@
 			<icon>icon.png</icon>
 			<fanart>fanart.jpg</fanart>
 		</assets>
-		<news>[B]NextGen RT News ChangeLog v1.0.67 - 2026-12-02[/B]
+		<news>[B]NextGen RT News ChangeLog v1.0.68 - 2026-12-02[/B]
+- NEW: distinct on-brand icon and fanart (RT green + black RT logotype, matching rt-english.com)
+
+[B]NextGen RT News ChangeLog v1.0.67 - 2026-12-02[/B]
 - NEW: artwork - each channel row now has a 16:9 channel tile (generated, see .devtools/make_channel_tiles.py)
 
 Full v1.0.66 list below.
