@@ -55,6 +55,10 @@ msgctxt "#32017"
 msgid "PressTV - Live Stream"
 msgstr ""
 
+msgctxt "#32018"
+msgid "Latest Documentaries"
+msgstr ""
+
 msgctxt "#32100"
 msgid "No stream URL found"
 msgstr ""

@@ -1,3 +1,6 @@
 copilot-instructions.md
 *.zip
 create_images.py
+# Python bytecode from local compile/test runs
+__pycache__/
+*.pyc

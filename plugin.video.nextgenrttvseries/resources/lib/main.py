@@ -1,499 +1,618 @@
+# -*- coding: utf-8 -*-
+"""NextGen RT TV Series - Kodi video plugin.
+
+Browses RT Doc (rt.doc) documentary series and plays their episodes.
+
+Page structure relied on here (rtdoc.tv, checked against archived copies):
+
+  Series index (/serials)
+    <h2 class="mini-card__title ..."><a href="/serials/322-city-police">City Police</a></h2>
+    ... duplicated once for the desktop card and once for the mobile card.
+
+  Series page (/serials/<id>-<slug>)
+    <ul class="seasons__list">
+      <li class="seasons__item"><button class="seasons__switcher ...">
+        <span>1 Season</span></button></li> ...
+    </ul>
+    <div class="seasons__slider ...">        <- one slider PER SEASON
+      ...
+      <a href="/episodes/518-motosquad"> Episode 1 <br> Motosquad </a>
+    </div>
+
+  The old implementation assumed the page listed every episode of every season
+  inline and simply divided the episode count evenly across the detected season
+  count. That is wrong (each slider holds only its own season's episodes), and
+  it raised ZeroDivisionError whenever there were fewer episode links than
+  seasons. This version assigns episodes to seasons from the slider they
+  actually live in.
+
+Upstream status (2026-12-02): rtdoc.tv's Elasticsearch backend is down, so
+/serials renders empty and every /films, /episodes and /serials detail page
+returns HTTP 500. Listings therefore fall back to sitemap.xml, and failures are
+reported to the user instead of silently showing an empty folder.
+"""
+
 import sys
-import xbmcplugin
-import xbmcgui
-import xbmc
-import xbmcaddon
 import re
 import gzip
-import io
-try:
+import traceback
+
+import xbmc
+import xbmcgui
+import xbmcplugin
+import xbmcaddon
+
+if sys.version_info.major >= 3:
     from urllib.request import urlopen, Request
-    from urllib.parse import parse_qs
-except ImportError:
+    from urllib.parse import parse_qs, urlencode
+else:  # pragma: no cover - Kodi 18 and older
     from urllib2 import urlopen, Request
+    from urllib import urlencode
     from urlparse import parse_qs
 
 # Plugin constants
 PLUGIN_URL = sys.argv[0]
 HANDLE = int(sys.argv[1])
 
-def _fetch_page_html(page_url):
-    """Fetch HTML content from a page with proper headers and gzip decompression."""
-    headers = {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36'
-    }
-    req = Request(page_url, headers=headers)
-    response = urlopen(req)
-    
-    # Handle gzip-compressed responses
-    if response.headers.get('Content-Encoding') == 'gzip':
-        html = gzip.decompress(response.read()).decode('utf-8')
-    else:
-        html = response.read().decode('utf-8')
-    
-    return html
+ADDON = xbmcaddon.Addon()
+ADDON_PATH = ADDON.getAddonInfo('path')
 
-def _extract_m3u8_url(html):
-    """Extract m3u8 URL from HTML."""
-    m = re.search(r'(https?://[^"\s]+\.m3u8[^"\s]*)', html, re.DOTALL)
-    if m:
-        xbmc.log("NextGen RT TV Series - Found m3u8 URL: %s" % m.group(1), xbmc.LOGINFO)
-        return m.group(1)
-    return None
+BASE_URL = 'https://en.rtdoc.tv'
+SERIALS_URL = BASE_URL + '/serials'
+SITEMAP_URL = BASE_URL + '/sitemap.xml'
 
-def _extract_file_pattern(html):
-    """Extract URL from file: pattern."""
-    m = re.search(r"file:\s*['\"]([^'\"]+)['\"]", html, re.DOTALL)
-    if m:
-        xbmc.log("NextGen RT TV Series - Found stream URL (file pattern): %s" % m.group(1), xbmc.LOGINFO)
-        return m.group(1)
-    return None
+USER_AGENT = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+              '(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36')
+HTTP_TIMEOUT = 30
 
-def _extract_url_pattern(html):
-    """Extract URL from url: pattern with m3u8."""
-    m = re.search(r'url:\s*["\']([^"\']+\.m3u8[^"\']*)["\']', html, re.DOTALL)
-    if m:
-        xbmc.log("NextGen RT TV Series - Found stream URL (url pattern): %s" % m.group(1), xbmc.LOGINFO)
-        return m.group(1)
-    return None
+# Nav labels that must never be treated as a series title.
+IGNORED_TITLES = {'films', 'tv series', 'on air', 'live', 'collections',
+                  'profile', 'serials', 'home'}
 
-def _extract_source_tag(html):
-    """Extract URL from <source> tag."""
-    m = re.search(r'<source[^>]+src=["\']([^"\']+)["\']', html, re.DOTALL)
-    if m:
-        xbmc.log("NextGen RT TV Series - Found stream URL (source tag): %s" % m.group(1), xbmc.LOGINFO)
-        return m.group(1)
-    return None
 
-def _extract_from_iframe(html):
-    """Extract stream URL from iframe embed."""
-    m = re.search(r'<iframe[^>]+src=["\']([^"\']+)["\']', html, re.DOTALL)
-    if not m:
-        return None
-    
-    iframe_url = m.group(1)
-    
-    # Skip Rumble iframes
-    if 'rumble.com' in iframe_url:
-        xbmc.log("NextGen RT TV Series - Found Rumble iframe but cannot extract stream directly", xbmc.LOGWARNING)
-        return None
-    
-    # Ensure full URL
-    if not iframe_url.startswith('http'):
-        iframe_url = 'https:' + iframe_url
-    
-    xbmc.log("NextGen RT TV Series - Found iframe, fetching: %s" % iframe_url, xbmc.LOGINFO)
-    
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def log(message, level=xbmc.LOGINFO):
+    xbmc.log('NextGen RT TV Series - %s' % message, level)
+
+
+def notify(message, error=False):
     try:
-        iframe_html = _fetch_page_html(iframe_url)
-        return _extract_m3u8_url(iframe_html)
-    except Exception as e:
-        xbmc.log("NextGen RT TV Series - Error fetching iframe: %s" % str(e), xbmc.LOGWARNING)
-        return None
+        xbmcgui.Dialog().notification(
+            'NextGen RT TV Series', message,
+            xbmcgui.NOTIFICATION_ERROR if error else xbmcgui.NOTIFICATION_INFO,
+            5000)
+    except Exception:
+        pass
 
-def _extract_rtd_stream(html):
-    """Extract stream URL from rtd.rt.com specific pattern."""
-    m = re.search(r'streams_hls.+?url:\s*["\']([^"\']+)["\']', html, re.DOTALL)
-    if m:
-        xbmc.log("NextGen RT TV Series - Found stream URL (rtd pattern): %s" % m.group(1), xbmc.LOGINFO)
-        return m.group(1)
-    return None
 
-def _try_standard_patterns(html):
-    """Try standard extraction patterns in order."""
-    extractors = [
-        _extract_m3u8_url,
-        _extract_file_pattern,
-        _extract_url_pattern,
-        _extract_source_tag,
-        _extract_from_iframe
-    ]
-    
-    for extractor in extractors:
-        url = extractor(html)
-        if url:
-            return url
-    return None
+def build_url(**params):
+    return '%s?%s' % (PLUGIN_URL, urlencode(params))
 
-def get_stream_url(page_url):
-    """Extract the actual stream URL from the RT page."""
+
+def _decode_body(response):
+    raw = response.read()
+    if (response.headers.get('Content-Encoding') or '').lower() == 'gzip':
+        try:
+            raw = gzip.decompress(raw)
+        except Exception:
+            pass
+    return raw
+
+
+def fetch_text(url):
+    """Fetch a URL and return decoded text, or None on failure."""
     try:
-        xbmc.log("NextGen RT TV Series - Fetching page: %s" % page_url, xbmc.LOGINFO)
-        html = _fetch_page_html(page_url)
-        
-        # RTD uses a specific pattern
-        stream_url = _extract_rtd_stream(html)
-        if not stream_url:
-            stream_url = _try_standard_patterns(html)
-        
-        if not stream_url:
-            xbmc.log("NextGen RT TV Series - No stream URL found in page", xbmc.LOGERROR)
-        
-        return stream_url
-    except Exception as e:
-        xbmc.log("NextGen RT TV Series - Error getting stream URL: %s" % str(e), xbmc.LOGERROR)
+        request = Request(url, headers={
+            'User-Agent': USER_AGENT,
+            'Accept-Encoding': 'gzip',
+        })
+        response = urlopen(request, timeout=HTTP_TIMEOUT)
+        return _decode_body(response).decode('utf-8', 'replace')
+    except Exception as exc:
+        log('Fetch failed for %s: %s' % (url, exc), xbmc.LOGWARNING)
         return None
 
-def _extract_series_list(html):
-    """Extract series list from RTDoc serials page.
-    
-    Look for various HTML patterns for series links.
+
+def apply_info(list_item, title=None, genres=None, season=None, episode=None):
+    """Set ListItem metadata on both Kodi 19 and Kodi 20+."""
+    try:
+        tag = list_item.getVideoInfoTag()
+    except AttributeError:
+        info = {}
+        if title:
+            info['title'] = title
+        if genres:
+            info['genre'] = genres
+        if season is not None:
+            info['season'] = season
+        if episode is not None:
+            info['episode'] = episode
+        if info:
+            list_item.setInfo('video', info)
+        return
+
+    if title:
+        tag.setTitle(title)
+    if genres:
+        try:
+            tag.setGenres(genres)
+        except AttributeError:
+            pass
+    if season is not None:
+        tag.setSeason(season)
+    if episode is not None:
+        tag.setEpisode(episode)
+
+
+def adaptive_available():
+    try:
+        return xbmc.getCondVisibility('System.HasAddon(inputstream.adaptive)') == 1
+    except Exception:
+        return True
+
+
+def _slug_to_title(slug):
+    """Turn ``322-city-police`` into ``City Police``.
+
+    Some catalogue entries have an empty slug (``684--``); fall back to the
+    numeric id so every row still has a unique label.
     """
+    numeric_id = re.match(r'^(\d+)', slug)
+    slug = re.sub(r'^\d+-', '', slug).strip('-')
+    title = slug.replace('-', ' ').replace('_', ' ').strip()
+    if title == title.lower():
+        title = title.title()
+    title = re.sub(r'\s+', ' ', title).strip()
+    if not title:
+        return 'Series %s' % (numeric_id.group(1) if numeric_id else '')
+    return title
+
+
+def _absolute(path):
+    """Join a site-relative path onto BASE_URL."""
+    if path.startswith('http'):
+        return path
+    return BASE_URL + ('/' + path.lstrip('/'))
+
+
+def _text(fragment):
+    """Strip tags and collapse whitespace."""
+    return re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', ' ', fragment)).strip()
+
+
+# ---------------------------------------------------------------------------
+# Series listing
+# ---------------------------------------------------------------------------
+
+def _series_from_index(html):
+    """Parse /serials into [(url, title)].
+
+    Each card appears twice (desktop + mobile), so results are de-duplicated by
+    URL.
+    """
+    pattern = re.compile(
+        r'href=["\'][^"\']*?/serials/([0-9][^"\'/>?#]*)[^"\']*["\'][^>]*>(.*?)</a>',
+        re.DOTALL | re.IGNORECASE)
+
     series = []
-    
-    # Try multiple patterns to find series links
-    patterns = [
-        # Pattern 1: Standard <a> tags with /serials/ in href
-        r'<a\s+href="(https://en\.rtdoc\.tv/serials/[^"]+)"\s*>([^<]+)</a>',
-        # Pattern 2: This pattern was working (36 matches found) - captures partial or full URLs
-        r'href=["\']([^"\']*serials[^"\']+)["\'][^>]*>([^<]+)<',
-        # Pattern 3: Broader search for any link with serials
-        r'(https://en\.rtdoc\.tv/serials/[^\s"\'<>]+)[^>]*>([^<]+)</a>',
-    ]
-    
     seen = set()
-    match_count = 0
-    
-    for pattern in patterns:
-        matches = re.findall(pattern, html, re.IGNORECASE)
-        match_count += len(matches)
-        xbmc.log("NextGen RT TV Series - Pattern '%s' found %d matches" % (pattern[:50], len(matches)), xbmc.LOGINFO)
-        
-        for item in matches:
-            if len(item) >= 2:
-                url, title = item[0], item[1]
-            else:
-                continue
-            
-            # Ensure URL is complete - Pattern 2 may return partial URLs like /serials/123-title
-            if not url.startswith('http'):
-                url = 'https://en.rtdoc.tv' + url if url.startswith('/') else 'https://en.rtdoc.tv/' + url
-                
-            title_clean = title.strip()
-            
-            # Filter out navigation and very short titles
-            if title_clean and url not in seen and len(title_clean) > 3:
-                if title_clean.lower() not in ['films', 'tv series', 'on air', 'live', 'collections', 'profile']:
-                    seen.add(url)
-                    series.append({
-                        'title': title_clean,
-                        'url': url
-                    })
-                    xbmc.log("NextGen RT TV Series - Found series: %s -> %s" % (title_clean, url), xbmc.LOGDEBUG)
-    
-    xbmc.log("NextGen RT TV Series - Total patterns matched: %d, unique series: %d" % (match_count, len(series)), xbmc.LOGINFO)
-    
+    for slug, inner in pattern.findall(html):
+        if slug in seen:
+            continue
+        title = _text(inner)
+        if not title or title.lower() in IGNORED_TITLES:
+            continue
+        seen.add(slug)
+        series.append((BASE_URL + '/serials/' + slug, title))
+
+    log('Parsed %d series from index' % len(series))
     return series
 
-def list_series():
-    """Create a list of RT Documentary series from en.rtdoc.tv/serials."""
-    try:
-        xbmc.log("NextGen RT TV Series - Fetching series list from https://en.rtdoc.tv/serials", xbmc.LOGINFO)
-        html = _fetch_page_html("https://en.rtdoc.tv/serials")
-        series_list = _extract_series_list(html)
-        
-        if not series_list:
-            xbmc.log("NextGen RT TV Series - No series found", xbmc.LOGWARNING)
-            xbmcplugin.endOfDirectory(HANDLE)
-            return
-        
-        for series in series_list:
-            list_item = xbmcgui.ListItem(label=series['title'])
-            list_item.setInfo("video", {"title": series['title']})
-            
-            # Create a URL to list episodes for this series
-            plugin_url = "%s?action=episodes&url=%s" % (PLUGIN_URL, series['url'])
-            
-            xbmcplugin.addDirectoryItem(
-                handle=HANDLE, url=plugin_url, listitem=list_item, isFolder=True
-            )
-        
-        xbmcplugin.endOfDirectory(HANDLE)
-        
-    except Exception as e:
-        xbmc.log("NextGen RT TV Series - Error listing series: %s" % str(e), xbmc.LOGERROR)
-        xbmcplugin.endOfDirectory(HANDLE)
 
-def _extract_episodes_list(html):
-    """Extract episodes list from a series page with season info.
-    
-    Episodes are found with /episodes/ in the URL.
-    Returns episodes with extracted season and episode numbers.
-    """
-    episodes = []
-    
-    # First, try to extract season headers (e.g., "2 Season", "1 Season")
-    # Looking for patterns like "### [Episode X Title](url)" or similar markdown
-    season_pattern = r'(\d+)\s+Season'
-    season_matches = re.findall(season_pattern, html, re.IGNORECASE)
-    
-    xbmc.log("NextGen RT TV Series - Found season text: %s" % str(season_matches), xbmc.LOGINFO)
-    
-    # If we find seasons, use them; otherwise assume single season
-    seasons = sorted({int(s) for s in season_matches}, reverse=True) if season_matches else [1]
-    current_season = seasons[0] if seasons else 1
-    
-    xbmc.log("NextGen RT TV Series - Detected seasons: %s, starting with season %d" % (str(seasons), current_season), xbmc.LOGINFO)
-    
-    # Pattern that works: finds text followed by /episodes/ links
-    # This pattern captures the episode title and the episode URL
-    pattern = r'>([^<]*?)<\/a>\s*(?:</li>)?.*?href=["\']([^"\']*\/episodes\/[^"\']*)'
-    
+def _series_from_sitemap(html):
+    """Parse sitemap.xml into [(url, title)] for every /serials/ entry."""
+    series = []
     seen = set()
-    matches = re.findall(pattern, html, re.IGNORECASE | re.DOTALL)
-    
-    xbmc.log("NextGen RT TV Series - Found %d episode matches" % len(matches), xbmc.LOGINFO)
-    
-    # For multi-season series, split episodes into seasons based on position
-    # Episodes appear in groups on the page separated by season info
-    # Since we detected len(seasons) seasons, divide episodes evenly
-    if len(seasons) > 1 and len(matches) > 0:
-        episodes_per_season = len(matches) // len(seasons)
-        xbmc.log("NextGen RT TV Series - Dividing %d episodes into %d seasons (~%d per season)" % (len(matches), len(seasons), episodes_per_season), xbmc.LOGINFO)
-        
-        # Assign episodes to seasons based on their position
-        season_idx = 0
-        for ep_idx, match in enumerate(matches):
-            if len(match) == 2:
-                title, url = match[0].strip(), match[1]
-                
-                # Complete relative URLs
-                if url.startswith('/'):
-                    url = 'https://en.rtdoc.tv' + url
-                
-                if title and url not in seen and 'episodes' in url:
-                    seen.add(url)
-                    
-                    # Determine which season based on position
-                    # Episodes appear in order on page, grouped by season
-                    # Start with highest season number, work down
-                    current_season = seasons[season_idx // episodes_per_season] if season_idx < len(seasons) else seasons[-1]
-                    
-                    # Try to extract episode number
-                    ep_match = re.search(r'Episode\s+(\d+)', title, re.IGNORECASE)
-                    ep_num = int(ep_match.group(1)) if ep_match else None
-                    
-                    episodes.append({
-                        'title': title,
-                        'url': url,
-                        'episode': ep_num,
-                        'season': current_season
-                    })
-                    
-                    season_idx += 1
+    for slug in re.findall(r'<loc>[^<]*?/serials/([^<]+)</loc>', html):
+        slug = slug.strip().strip('/')
+        if not slug or slug in seen:
+            continue
+        seen.add(slug)
+        series.append((BASE_URL + '/serials/' + slug, _slug_to_title(slug)))
+
+    log('Parsed %d series from sitemap' % len(series))
+    return series
+
+
+def list_series():
+    """Top level: every documentary series on rt.doc."""
+    series = []
+
+    html = fetch_text(SERIALS_URL)
+    if html:
+        series = _series_from_index(html)
+
+    if not series:
+        log('Series index empty - falling back to sitemap', xbmc.LOGWARNING)
+        sitemap = fetch_text(SITEMAP_URL)
+        if sitemap:
+            series = _series_from_sitemap(sitemap)
+
+    if not series:
+        notify('Could not load the RT Doc catalogue. The site appears to be down.',
+               error=True)
+        xbmcplugin.endOfDirectory(HANDLE, succeeded=False)
+        return
+
+    for series_url, title in sorted(series, key=lambda item: item[1].lower()):
+        list_item = xbmcgui.ListItem(label=title)
+        list_item.setArt({
+            'icon': ADDON_PATH + '/icon.png',
+            'fanart': ADDON_PATH + '/fanart.jpg',
+        })
+        apply_info(list_item, title=title, genres=['Documentary'])
+        xbmcplugin.addDirectoryItem(
+            handle=HANDLE,
+            url=build_url(action='episodes', url=series_url),
+            listitem=list_item, isFolder=True)
+
+    xbmcplugin.endOfDirectory(HANDLE)
+
+
+# ---------------------------------------------------------------------------
+# Episode parsing
+# ---------------------------------------------------------------------------
+
+def _season_numbers(html):
+    """Season numbers advertised by the season switcher, in page order."""
+    numbers = []
+    for block in re.findall(r'seasons__switcher[^>]*>(.*?)</button>', html,
+                            re.DOTALL | re.IGNORECASE):
+        match = re.search(r'(\d+)\s*Season', block, re.IGNORECASE)
+        if match:
+            numbers.append(int(match.group(1)))
+    return numbers
+
+
+# Each slider carries its own season number in an aria-label, e.g.
+#   <div class="seasons__grid" aria-label="Серии 2 сезона">
+# Reading it removes any dependence on slider order matching switcher order.
+_SLIDER_LABEL_PATTERNS = (
+    re.compile(r'aria-label="[^"]*?(\d+)\s*сезон', re.IGNORECASE),
+    re.compile(r'aria-label="[^"]*?season\s*(\d+)', re.IGNORECASE),
+)
+
+
+def _season_from_slider(slider_html, fallback):
+    """Best-effort season number for one slider block."""
+    for pattern in _SLIDER_LABEL_PATTERNS:
+        match = pattern.search(slider_html)
+        if match:
+            return int(match.group(1))
+    return fallback
+
+
+def _parse_episode_anchor(inner_html):
+    """Split ``Episode 1 <br> Motosquad`` into (episode_number, title)."""
+    text = re.sub(r'<br\s*/?>', '\n', inner_html, flags=re.IGNORECASE)
+    text = re.sub(r'<[^>]+>', ' ', text)
+    parts = [re.sub(r'\s+', ' ', part).strip() for part in text.split('\n')]
+    parts = [part for part in parts if part]
+
+    if not parts:
+        return None, None
+
+    number = None
+    match = re.match(r'Episode\s+(\d+)\b', parts[0], re.IGNORECASE)
+    if match:
+        number = int(match.group(1))
+        title = ' '.join(parts[1:]) or parts[0]
     else:
-        # Single season - simple processing
-        for match in matches:
-            if len(match) == 2:
-                title, url = match[0].strip(), match[1]
-                
-                # Complete relative URLs
-                if url.startswith('/'):
-                    url = 'https://en.rtdoc.tv' + url
-                
-                if title and url not in seen and 'episodes' in url:
-                    seen.add(url)
-                    
-                    # Try to extract episode number
-                    ep_match = re.search(r'Episode\s+(\d+)', title, re.IGNORECASE)
-                    ep_num = int(ep_match.group(1)) if ep_match else None
-                    
-                    episodes.append({
-                        'title': title,
-                        'url': url,
-                        'episode': ep_num,
-                        'season': 1
-                    })
-    
-    # Log what we extracted
-    unique_seasons = sorted(set(ep.get('season', 1) for ep in episodes))
-    xbmc.log("NextGen RT TV Series - _extract_episodes_list: extracted %d episodes with seasons %s" % (len(episodes), str(unique_seasons)), xbmc.LOGINFO)
-    
+        title = ' '.join(parts)
+
+    return number, title.strip() or None
+
+
+def _episodes_in(fragment):
+    """Extract [(slug, episode_number, title)] from an HTML fragment."""
+    pattern = re.compile(
+        r'<a[^>]+href=["\'][^"\']*?/episodes/([0-9][^"\'/>?#]*)[^"\']*["\'][^>]*>(.*?)</a>',
+        re.DOTALL | re.IGNORECASE)
+
+    episodes = []
+    seen = set()
+    for slug, inner in pattern.findall(fragment):
+        if slug in seen:
+            continue
+        seen.add(slug)
+        number, title = _parse_episode_anchor(inner)
+        episodes.append((slug, number, title or _slug_to_title(slug)))
     return episodes
 
-def list_episodes(series_url):
-    """List episodes for a specific series, organized by season."""
-    try:
-        xbmc.log("NextGen RT TV Series - Fetching episodes from %s" % series_url, xbmc.LOGINFO)
-        html = _fetch_page_html(series_url)
-        episodes_list = _extract_episodes_list(html)
-        
-        if not episodes_list:
-            xbmc.log("NextGen RT TV Series - No episodes found for series", xbmc.LOGWARNING)
-            xbmcplugin.endOfDirectory(HANDLE)
-            return
-        
-        # Group episodes by season
-        episodes_by_season = {}
-        for episode in episodes_list:
-            season = episode.get('season', 1)
-            if season not in episodes_by_season:
-                episodes_by_season[season] = []
-            episodes_by_season[season].append(episode)
-        
-        # Display seasons as folders if multiple seasons, otherwise show episodes directly
-        seasons = sorted(episodes_by_season.keys(), reverse=True)
-        
-        if len(seasons) > 1:
-            # Multiple seasons - create season folders
-            for season in seasons:
-                season_episodes = episodes_by_season[season]
-                season_title = "Season %d (%d episodes)" % (season, len(season_episodes))
-                list_item = xbmcgui.ListItem(label=season_title)
-                list_item.setInfo("video", {"title": season_title})
-                
-                # Create a URL to list episodes for this season
-                # We'll pass the season number as a parameter
-                plugin_url = "%s?action=season_episodes&url=%s&season=%d" % (PLUGIN_URL, series_url, season)
-                
-                xbmcplugin.addDirectoryItem(
-                    handle=HANDLE, url=plugin_url, listitem=list_item, isFolder=True
-                )
-        else:
-            # Single season - show episodes directly
-            for idx, episode in enumerate(episodes_list):
-                ep_num = episode.get('episode')
-                ep_title = episode['title']
-                season_num = episode.get('season', 1)
-                
-                # If ep_num is None, use sequential numbering
-                if ep_num is None:
-                    ep_num = idx + 1
-                
-                display_title = "S%dE%d - %s" % (season_num, ep_num, ep_title)
-                
-                list_item = xbmcgui.ListItem(label=display_title)
-                list_item.setProperty("IsPlayable", "true")
-                
-                info_tag = list_item.getVideoInfoTag()
-                info_tag.setTitle(ep_title)
-                info_tag.setEpisode(ep_num)
-                info_tag.setSeason(season_num)
-                try:
-                    info_tag.setGenres(["Documentary"])
-                except AttributeError:
-                    pass
-                
-                # Create a URL to play this episode
-                plugin_url = "%s?action=play&url=%s" % (PLUGIN_URL, episode['url'])
-                
-                xbmcplugin.addDirectoryItem(
-                    handle=HANDLE, url=plugin_url, listitem=list_item, isFolder=False
-                )
-        
-        xbmcplugin.endOfDirectory(HANDLE)
-        
-    except Exception as e:
-        xbmc.log("NextGen RT TV Series - Error listing episodes: %s" % str(e), xbmc.LOGERROR)
-        xbmcplugin.endOfDirectory(HANDLE)
 
-def play_series(url):
-    """Play a series/episode from the given URL."""
-    xbmc.log("NextGen RT TV Series - Playing from: %s" % url, xbmc.LOGINFO)
-    stream_url = get_stream_url(url)
-    
-    if stream_url:
-        xbmc.log("NextGen RT TV Series - Resolved to stream: %s" % stream_url, xbmc.LOGINFO)
-        
-        # Create list item with the stream URL
-        list_item = xbmcgui.ListItem(path=stream_url)
-        
-        # Set properties for HLS/m3u8 streams
-        if '.m3u8' in stream_url:
-            xbmc.log("NextGen RT TV Series - Setting up HLS stream with inputstream.adaptive", xbmc.LOGINFO)
-            # For Kodi 19+ (Matrix and later)
-            list_item.setProperty('inputstream', 'inputstream.adaptive')
-            list_item.setContentLookup(False)
-            
-        xbmcplugin.setResolvedUrl(HANDLE, True, list_item)
+def parse_episodes(html):
+    """Return [{title, url, season, episode}] for a series page.
+
+    Episodes are assigned to the season slider they physically appear in. If
+    the page does not expose sliders, every episode is treated as season 1 in
+    document order.
+    """
+    seasons = _season_numbers(html)
+    sliders = re.split(r'class=["\']seasons__slider[^"\']*["\']', html)[1:]
+
+    episodes = []
+    global_seen = set()
+
+    if sliders:
+        for index, slider_html in enumerate(sliders):
+            if index < len(seasons):
+                positional = seasons[index]
+            elif seasons:
+                positional = seasons[-1]
+            else:
+                positional = 1
+
+            season = _season_from_slider(slider_html, positional)
+
+            for slug, number, title in _episodes_in(slider_html):
+                if slug in global_seen:
+                    continue
+                global_seen.add(slug)
+                episodes.append({
+                    'title': title,
+                    'url': BASE_URL + '/episodes/' + slug,
+                    'season': season,
+                    'episode': number,
+                })
     else:
-        xbmc.log("NextGen RT TV Series - Failed to resolve stream URL", xbmc.LOGERROR)
+        log('No season sliders found - treating page as a single season',
+            xbmc.LOGWARNING)
+        for slug, number, title in _episodes_in(html):
+            if slug in global_seen:
+                continue
+            global_seen.add(slug)
+            episodes.append({
+                'title': title,
+                'url': BASE_URL + '/episodes/' + slug,
+                'season': 1,
+                'episode': number,
+            })
+
+    log('Parsed %d episodes across seasons %s'
+        % (len(episodes), sorted({ep['season'] for ep in episodes})))
+    return episodes
+
+
+# ---------------------------------------------------------------------------
+# Episode listing
+# ---------------------------------------------------------------------------
+
+def _add_episode_item(episode, fallback_number):
+    number = episode.get('episode') or fallback_number
+    season = episode.get('season', 1)
+    title = episode['title']
+
+    label = 'S%02dE%02d - %s' % (season, number, title)
+    list_item = xbmcgui.ListItem(label=label)
+    apply_info(list_item, title=title, genres=['Documentary'],
+               season=season, episode=number)
+    list_item.setProperty('IsPlayable', 'true')
+    xbmcplugin.addDirectoryItem(
+        handle=HANDLE,
+        url=build_url(action='play', url=episode['url']),
+        listitem=list_item, isFolder=False)
+
+
+def _load_episodes(series_url):
+    html = fetch_text(series_url)
+    if not html:
+        return None
+    return parse_episodes(html)
+
+
+def list_episodes(series_url):
+    """Show season folders for a multi-season series, else the episodes."""
+    episodes = _load_episodes(series_url)
+
+    if episodes is None:
+        notify('Could not load this series. The site may be down.', error=True)
+        xbmcplugin.endOfDirectory(HANDLE, succeeded=False)
+        return
+
+    if not episodes:
+        notify('No episodes found for this series.')
+        xbmcplugin.endOfDirectory(HANDLE, succeeded=False)
+        return
+
+    by_season = {}
+    for episode in episodes:
+        by_season.setdefault(episode.get('season', 1), []).append(episode)
+
+    if len(by_season) > 1:
+        for season in sorted(by_season, reverse=True):
+            season_episodes = by_season[season]
+            label = 'Season %d (%d episodes)' % (season, len(season_episodes))
+            list_item = xbmcgui.ListItem(label=label)
+            apply_info(list_item, title=label, genres=['Documentary'],
+                       season=season)
+            xbmcplugin.addDirectoryItem(
+                handle=HANDLE,
+                url=build_url(action='season', url=series_url, season=season),
+                listitem=list_item, isFolder=True)
+    else:
+        for index, episode in enumerate(episodes):
+            _add_episode_item(episode, index + 1)
+
+    xbmcplugin.endOfDirectory(HANDLE)
+
+
+def list_season_episodes(series_url, season_number):
+    """Show the episodes of one season."""
+    episodes = _load_episodes(series_url)
+
+    if episodes is None:
+        notify('Could not load this series. The site may be down.', error=True)
+        xbmcplugin.endOfDirectory(HANDLE, succeeded=False)
+        return
+
+    season_episodes = [ep for ep in episodes
+                       if ep.get('season') == season_number]
+
+    if not season_episodes:
+        notify('No episodes found for season %d.' % season_number)
+        xbmcplugin.endOfDirectory(HANDLE, succeeded=False)
+        return
+
+    for index, episode in enumerate(season_episodes):
+        _add_episode_item(episode, index + 1)
+
+    xbmcplugin.endOfDirectory(HANDLE)
+
+
+# ---------------------------------------------------------------------------
+# Playback
+# ---------------------------------------------------------------------------
+
+def _extract_m3u8_url(html):
+    match = re.search(r'(https?://[^"\'\s<>]+\.m3u8[^"\'\s<>]*)', html)
+    if match:
+        log('Found m3u8 URL: %s' % match.group(1))
+        return match.group(1)
+    return None
+
+
+def _extract_file_pattern(html):
+    match = re.search(r'file\s*:\s*["\']([^"\']+)["\']', html)
+    if match:
+        log('Found stream URL (file pattern): %s' % match.group(1))
+        return match.group(1)
+    return None
+
+
+def _extract_url_pattern(html):
+    match = re.search(r'url\s*:\s*["\']([^"\']+\.m3u8[^"\']*)["\']', html)
+    if match:
+        log('Found stream URL (url pattern): %s' % match.group(1))
+        return match.group(1)
+    return None
+
+
+def _extract_source_tag(html):
+    match = re.search(r'<source[^>]+src=["\']([^"\']+)["\']', html, re.DOTALL)
+    if match:
+        log('Found stream URL (source tag): %s' % match.group(1))
+        return match.group(1)
+    return None
+
+
+def _extract_mp4_url(html):
+    match = re.search(r'(https?://[^"\'\s<>]+\.mp4[^"\'\s<>]*)', html)
+    if match:
+        log('Found MP4 URL: %s' % match.group(1))
+        return match.group(1)
+    return None
+
+
+def _extract_from_iframe(html):
+    match = re.search(r'<iframe[^>]+src=["\']([^"\']+)["\']', html, re.DOTALL)
+    if not match:
+        return None
+
+    iframe_url = match.group(1).strip()
+    if iframe_url.startswith('//'):
+        iframe_url = 'https:' + iframe_url
+    elif not iframe_url.startswith('http'):
+        return None
+
+    if 'rumble.com' in iframe_url or 'odysee.com' in iframe_url:
+        log('Skipping unsupported embed: %s' % iframe_url, xbmc.LOGWARNING)
+        return None
+
+    iframe_html = fetch_text(iframe_url)
+    if not iframe_html:
+        return None
+    return _extract_m3u8_url(iframe_html)
+
+
+def get_stream_url(page_url):
+    html = fetch_text(page_url)
+    if not html:
+        log('Episode page fetch failed', xbmc.LOGWARNING)
+        return None
+
+    for extractor in (_extract_m3u8_url, _extract_file_pattern,
+                      _extract_url_pattern, _extract_source_tag,
+                      _extract_mp4_url, _extract_from_iframe):
+        stream_url = extractor(html)
+        if stream_url:
+            return stream_url
+
+    log('No stream URL found in episode page', xbmc.LOGWARNING)
+    return None
+
+
+def play_episode(page_url):
+    log('Playing episode page: %s' % page_url)
+    stream_url = get_stream_url(page_url)
+
+    if not stream_url:
+        notify('Could not resolve a stream for this episode.', error=True)
         xbmcplugin.setResolvedUrl(HANDLE, False, xbmcgui.ListItem())
+        return
+
+    log('Resolved to stream: %s' % stream_url)
+    list_item = xbmcgui.ListItem(path=stream_url)
+    list_item.setContentLookup(False)
+
+    if '.m3u8' in stream_url:
+        list_item.setMimeType('application/vnd.apple.mpegurl')
+        if adaptive_available():
+            list_item.setProperty('inputstream', 'inputstream.adaptive')
+        else:
+            log('inputstream.adaptive missing - using default player',
+                xbmc.LOGWARNING)
+
+    xbmcplugin.setResolvedUrl(HANDLE, True, list_item)
+
+
+# ---------------------------------------------------------------------------
+# Entry point
+# ---------------------------------------------------------------------------
 
 def run():
-    """Main entry point for the plugin."""
-    # Parse parameters
     params = {}
-    if len(sys.argv) > 2:
+    if len(sys.argv) > 2 and sys.argv[2]:
         params_str = sys.argv[2]
-        if params_str:
-            if params_str.startswith('?'):
-                params_str = params_str[1:]
-            params = parse_qs(params_str)
-            # Convert lists to single values
-            params = {k: v[0] if isinstance(v, list) and len(v) > 0 else v for k, v in params.items()}
-    
-    xbmc.log("NextGen RT TV Series - Params: %s" % str(params), xbmc.LOGINFO)
-    
-    # Route to appropriate function
-    action = params.get('action')
-    if action == 'play':
-        url = params.get('url')
-        if url:
-            play_series(url)
-    elif action == 'season_episodes':
-        url = params.get('url')
-        season = params.get('season')
-        if url:
-            list_episodes_for_season(url, int(season) if season else 1)
-    elif action == 'episodes':
-        url = params.get('url')
-        if url:
-            list_episodes(url)
-    else:
-        list_series()
+        if params_str.startswith('?'):
+            params_str = params_str[1:]
+        params = {k: v[0] for k, v in parse_qs(params_str).items() if v}
 
-def list_episodes_for_season(series_url, season_num):
-    """List episodes for a specific season of a series."""
+    log('Params: %s' % params)
+
+    action = params.get('action', '')
+    url = params.get('url', '')
+
     try:
-        xbmc.log("NextGen RT TV Series - Fetching episodes for season %d from %s" % (season_num, series_url), xbmc.LOGINFO)
-        html = _fetch_page_html(series_url)
-        episodes_list = _extract_episodes_list(html)
-        
-        # Filter episodes for this season
-        season_episodes = [ep for ep in episodes_list if ep.get('season') == season_num]
-        
-        if not season_episodes:
-            xbmc.log("NextGen RT TV Series - No episodes found for season %d" % season_num, xbmc.LOGWARNING)
-            xbmcplugin.endOfDirectory(HANDLE)
-            return
-        
-        for episode in season_episodes:
-            ep_num = episode.get('episode')
-            ep_title = episode['title']
-            
-            # Format title with episode number if available
-            # If ep_num is None, use sequential numbering within the season
-            if ep_num is None:
-                # Number episodes sequentially within the season
-                ep_num = season_episodes.index(episode) + 1
-            
-            display_title = "S%dE%d - %s" % (season_num, ep_num, ep_title)
-            
-            list_item = xbmcgui.ListItem(label=display_title)
-            list_item.setProperty("IsPlayable", "true")
-            
-            info_tag = list_item.getVideoInfoTag()
-            info_tag.setTitle(ep_title)
-            info_tag.setEpisode(ep_num)
-            info_tag.setSeason(season_num)
-            try:
-                info_tag.setGenres(["Documentary"])
-            except AttributeError:
-                pass
-            
-            # Create a URL to play this episode
-            plugin_url = "%s?action=play&url=%s" % (PLUGIN_URL, episode['url'])
-            
-            xbmcplugin.addDirectoryItem(
-                handle=HANDLE, url=plugin_url, listitem=list_item, isFolder=False
-            )
-        
-        xbmcplugin.endOfDirectory(HANDLE)
-        
-    except Exception as e:
-        xbmc.log("NextGen RT TV Series - Error listing season episodes: %s" % str(e), xbmc.LOGERROR)
-        xbmcplugin.endOfDirectory(HANDLE)
+        if action == 'play' and url:
+            play_episode(url)
+        elif action == 'season' and url:
+            list_season_episodes(url, int(params.get('season') or 1))
+        elif action == 'episodes' and url:
+            list_episodes(url)
+        else:
+            list_series()
+    except Exception as exc:
+        log('Unhandled error: %s' % exc, xbmc.LOGERROR)
+        log(traceback.format_exc(), xbmc.LOGERROR)
+        notify('RT TV Series error: %s' % exc, error=True)
+        try:
+            xbmcplugin.endOfDirectory(HANDLE, succeeded=False)
+        except Exception:
+            pass
 
-if __name__ == "__main__":
+
+if __name__ == '__main__':
     run()

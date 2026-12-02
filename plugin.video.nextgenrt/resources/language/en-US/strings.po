@@ -27,10 +27,6 @@ msgctxt "#32010"
 msgid "RT News - Global"
 msgstr ""
 
-msgctxt "#32011"
-msgid "RT News - US"
-msgstr ""
-
 msgctxt "#32012"
 msgid "RT News - Documentaries"
 msgstr ""
