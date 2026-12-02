@@ -124,6 +124,25 @@ def icon_repository():
     return im
 
 
+def icon_nextgen():
+    """Hub mark: four coloured quadrants for the four member add-ons."""
+    im = Image.new('RGB', (ICON, ICON), DARK)
+    d = ImageDraw.Draw(im)
+
+    # 2x2 grid of rounded squares - the colours of the member services
+    tiles = [(RT_GREEN, (96, 88)),
+             (RT_GREEN, (278, 88)),
+             (WHITE, (96, 270)),
+             (TEAL, (278, 270))]
+    size = 138
+    for colour, (x, y) in tiles:
+        d.rounded_rectangle([x, y, x + size, y + size], radius=26, fill=colour)
+
+    centred(d, (0, 424, ICON, 490), 'NEXTGEN',
+            fit_font(d, 'NEXTGEN', SANS_BOLD, 54, ICON - 70), WHITE)
+    return im
+
+
 # ---------------------------------------------------------------------------
 # Fanart designs
 # ---------------------------------------------------------------------------
@@ -165,6 +184,9 @@ TARGETS = [
     ('plugin.video.nextgenrttvseries', lambda: rt_doc_icon(DARK, RT_GREEN, DARK, 'SERIES'),
      lambda: fanart_plain(DARK, 'rt.doc', 'DOCUMENTARY TV SERIES', RT_GREEN,
                           RT_GREEN, wordmark_serif=True)),
+    ('plugin.video.nextgen', icon_nextgen,
+     lambda: fanart_plain(DARK, 'NEXTGEN', 'RT NEWS  |  RT FILMS  |  RT SERIES  |  PRESSTV',
+                          RT_GREEN, WHITE)),
     ('plugin.video.nextgenpresstv', icon_presstv,
      lambda: fanart_plain(NAVY, 'PRESSTV', 'DOCUMENTARIES & LIVE', TEAL, TEAL)),
     ('repository.nextgenrt', icon_repository,

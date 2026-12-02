@@ -106,14 +106,19 @@ LOGDEBUG, LOGINFO, LOGWARNING, LOGERROR = 0, 1, 2, 3
 
 class Addon(object):
     def __init__(self, addon_id=None):
+        # Addon('other.id') must resolve that add-on, not this one - the hub
+        # relies on it to borrow each member's name and icon.
+        self._id = addon_id if addon_id else STATE.get('addon_id', 'test.addon')
         self._path = STATE.get('addon_path', '/tmp/addon')
         self._strings = STATE.get('strings', {})
 
     def getAddonInfo(self, key):
         if key == 'path':
-            return self._path
+            return STATE.get('paths', {}).get(self._id, self._path)
         if key == 'id':
-            return STATE.get('addon_id', 'test.addon')
+            return self._id
+        if key == 'name':
+            return STATE.get('names', {}).get(self._id, self._id)
         return ''
 
     def getLocalizedString(self, string_id):
@@ -126,6 +131,8 @@ def install(addon_path, addon_id='test.addon', strings=None):
     STATE['addon_path'] = addon_path
     STATE['addon_id'] = addon_id
     STATE['strings'] = strings or {}
+    STATE.setdefault('paths', {})
+    STATE.setdefault('names', {})
 
     xbmc = types.ModuleType('xbmc')
     xbmc.LOGDEBUG = LOGDEBUG
@@ -151,6 +158,8 @@ def install(addon_path, addon_id='test.addon', strings=None):
         {'ended': succeeded})
     xbmcplugin.setResolvedUrl = lambda handle, succeeded, listitem: STATE.update(
         {'resolved': {'ok': succeeded, 'item': listitem}})
+    xbmcplugin.setContent = lambda handle, content: STATE.update(
+        {'content': content})
 
     xbmcaddon = types.ModuleType('xbmcaddon')
     xbmcaddon.Addon = Addon

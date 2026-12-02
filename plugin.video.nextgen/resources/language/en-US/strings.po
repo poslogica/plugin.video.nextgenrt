@@ -1,0 +1,16 @@
+# Kodi Media Center language file
+# Addon Name: NextGen
+# Addon id: plugin.video.nextgen
+# Addon Provider: poslogica
+
+msgctxt "Addon Summary"
+msgid "NextGen"
+msgstr ""
+
+msgctxt "Addon Description"
+msgid "One entry point for the whole NextGen add-on pack."
+msgstr ""
+
+msgctxt "#32001"
+msgid "Not installed"
+msgstr ""
