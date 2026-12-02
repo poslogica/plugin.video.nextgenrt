@@ -31,12 +31,15 @@ import re
 import sys
 import gzip
 import html as html_module
+import json
+import time
 import traceback
 
 import xbmc
 import xbmcgui
 import xbmcplugin
 import xbmcaddon
+import xbmcvfs
 
 if sys.version_info.major >= 3:
     from urllib.request import urlopen, Request
@@ -91,6 +94,9 @@ _CHANNEL_BLOCK = re.compile(
     r'"channelRenderer":\{(.*?)"subscriberCountText"', re.DOTALL)
 _CHANNEL_ID = re.compile(r'"channelId":"(UC[\w-]{20,24})"')
 _CHANNEL_NAME = re.compile(r'"title":\{"simpleText":"([^"]+)"')
+_VIDEO_BLOCK = re.compile(r'"videoRenderer":\{(.*?)"ownerText"', re.DOTALL)
+_SEARCH_VIDEO_ID = re.compile(r'"videoId":"([\w-]{11})"')
+_VIDEO_TITLE = re.compile(r'"title":\{"runs":\[\{"text":"([^"]+)"')
 _ENTRY = re.compile(r'<entry>(.*?)</entry>', re.DOTALL)
 _TITLE = re.compile(r'<title>([^<]*)</title>')
 _VIDEO_ID = re.compile(r'<yt:videoId>([^<]+)</yt:videoId>')
@@ -179,6 +185,7 @@ def _plain(value):
 # ---------------------------------------------------------------------------
 
 def _turkish_episode(title):
+    """(episode_number, show_name) for a Turkish-style episode title."""
     match = FULL_EPISODE.match(title.strip())
     if not match:
         return None
@@ -186,26 +193,93 @@ def _turkish_episode(title):
     if not prefix or ' - ' in prefix or '–' in prefix or len(prefix) > 40:
         return None
     tail = match.group('post').strip()
-    if tail and not re.match(r'^[\(\[]', tail):
+    if tail and not tail.startswith('(') and not tail.startswith('['):
         return None
-    return int(match.group('num'))
+
+    show = _clean_show_name(prefix)
+    return int(match.group('num')), (show or prefix)
 
 
-def episode_from_title(title):
-    """Return (episode_number, is_english) for a full episode, else None."""
+_SHOW_NOISE = re.compile(
+    r'\b(4k|uhd|hd|fhd|full\s*hd|full|1080p|720p|turkish|drama|series)\b',
+    re.IGNORECASE)
+
+
+def _clean_show_name(name):
+    """Tidy a parsed show name: drop quality words and trailing separators."""
+    cleaned = _SHOW_NOISE.sub(' ', name)
+    cleaned = re.sub(r'\(.*?\)', ' ', cleaned)
+    cleaned = re.sub(r'[|\-–:,\s]+$', '', cleaned)
+    cleaned = re.sub(r'^[|\-–:,\s]+', '', cleaned)
+    return re.sub(r'\s+', ' ', cleaned).strip()
+
+
+def _english_episode(title):
+    """(episode_number, show_name) for an English-style episode title.
+
+    Real uploads look like any of these, so the ' - ' / '|' separators cannot be
+    treated as clip markers:
+        Family Episode 73 (English Subtitles)
+        Ezel - Episode 1 | Full HD with English Subtitles | Turkish Drama
+        Ezel 4K Episode 31 | Turkish Series with English Subtitles
+    What separates them from clips is that the show name directly precedes
+    "Episode N"; promos are already rejected by NOT_EPISODE.
+    """
+    match = ENGLISH_EPISODE.search(title)
+    if not match:
+        return None
+    if not ENGLISH_MARK.search(title):
+        return None
+
+    prefix = title[:match.start()].strip(' -–:|,')
+    if not prefix or len(prefix) > 30:
+        return None
+
+    show = _clean_show_name(prefix)
+    if not show:
+        return None
+    return int(match.group(1)), show
+
+
+def parse_episode(title):
+    """Return {number, show, english} for a full episode, else None."""
     if not title or NOT_EPISODE.search(title):
         return None
 
-    number = _turkish_episode(title)
-    if number is not None:
-        return number, bool(ENGLISH_MARK.search(title))
+    found = _turkish_episode(title)
+    english = False
+    if not found:
+        found = _english_episode(title)
+        english = bool(found)
+    if not found:
+        return None
 
-    # English-style titles are shorter sentences and carry the sub/dub marker.
-    if ENGLISH_MARK.search(title) and ' - ' not in title and '|' not in title:
-        match = ENGLISH_EPISODE.search(title)
-        if match:
-            return int(match.group(1)), True
-    return None
+    number, show = found
+    return {'number': number, 'show': show, 'english': english}
+
+
+def episode_from_title(title):
+    """Backwards-compatible (number, is_english) tuple."""
+    parsed = parse_episode(title)
+    return (parsed['number'], parsed['english']) if parsed else None
+
+
+# ---------------------------------------------------------------------------
+# Grouping by show
+# ---------------------------------------------------------------------------
+
+GROUP_STOPWORDS = re.compile(
+    r'\b(final|son|sezon|season|bolum|bölüm|episode|english|subtitles?|sub|dub|hd|4k)\b',
+    re.IGNORECASE)
+
+
+def show_key(name):
+    """Normalised grouping key so the same show from two channels merges."""
+    key = name.lower()
+    key = re.sub(r'\(.*?\)', ' ', key)
+    key = GROUP_STOPWORDS.sub(' ', key)
+    key = re.sub(r'[^0-9a-zğüşıöçâî ]+', ' ', key)
+    return re.sub(r'\s+', ' ', key).strip()
 
 
 # ---------------------------------------------------------------------------
@@ -449,6 +523,253 @@ def list_newest():
 
 
 # ---------------------------------------------------------------------------
+# Crawl + group by show (cached)
+# ---------------------------------------------------------------------------
+# Grouping by channel is wrong: one channel hosts many shows ("Turkish Dramas -
+# English Subtitles" carries New Bride, Ezel, Laundry Box...) and one show can
+# span channels. So the crawl is by channel but the *index* is by show name,
+# parsed out of each episode title.
+SHOW_CACHE_TTL = 45 * 60      # seconds
+SHOW_CACHE_VERSION = 2
+
+
+def _cache_path():
+    folder = xbmcvfs.translatePath(
+        'special://profile/addon_data/%s/' % ADDON.getAddonInfo('id'))
+    if not xbmcvfs.exists(folder):
+        xbmcvfs.mkdirs(folder)
+    return folder + 'shows_cache.json'
+
+
+def _read_cache():
+    try:
+        handle = xbmcvfs.File(_cache_path())
+        raw = handle.read()
+        handle.close()
+        data = json.loads(raw)
+        if data.get('version') != SHOW_CACHE_VERSION:
+            return None
+        if time.time() - data.get('time', 0) > SHOW_CACHE_TTL:
+            return None
+        return data.get('shows')
+    except Exception:
+        return None
+
+
+def _write_cache(shows):
+    try:
+        handle = xbmcvfs.File(_cache_path(), 'w')
+        handle.write(json.dumps({'version': SHOW_CACHE_VERSION,
+                                 'time': time.time(), 'shows': shows}))
+        handle.close()
+    except Exception as exc:
+        log('Could not write cache: %s' % exc, xbmc.LOGWARNING)
+
+
+def crawl_shows(force=False):
+    """Crawl discovered channels and group every episode under its show name.
+
+    Returns {show_key: {'name': display, 'episodes': [...]}}.
+    """
+    if not force:
+        cached = _read_cache()
+        if cached:
+            log('Using cached show index (%d shows)' % len(cached))
+            return cached
+
+    channels = discover_channels(limit=60)
+    if not channels:
+        return {}
+
+    names = dict(channels)
+    ids = [cid for cid, _ in channels]
+
+    if ThreadPoolExecutor is not None:
+        with ThreadPoolExecutor(max_workers=10) as pool:
+            batches = list(pool.map(fetch_channel, ids))
+    else:
+        batches = [fetch_channel(cid) for cid in ids]
+
+    shows = {}
+    for cid, videos in zip(ids, batches):
+        channel_name = names.get(cid, '')
+        for video in videos:
+            parsed = parse_episode(video['title'])
+            if not parsed:
+                continue
+
+            key = show_key(parsed['show'])
+            if not key:
+                continue
+
+            bucket = shows.setdefault(key, {'name': parsed['show'].strip(),
+                                            'episodes': []})
+            # prefer the longest display name seen (usually the fuller title)
+            if len(parsed['show']) > len(bucket['name']):
+                bucket['name'] = parsed['show'].strip()
+
+            bucket['episodes'].append({
+                'id': video['id'],
+                'title': video['title'],
+                'number': parsed['number'],
+                'english': parsed['english'],
+                'channel': channel_name,
+                'published': video.get('published', ''),
+            })
+
+    for bucket in shows.values():
+        bucket['episodes'] = dedupe_episodes(bucket['episodes'])
+
+    _write_cache(shows)
+    log('Crawled %d channels -> %d shows' % (len(channels), len(shows)))
+    return shows
+
+
+def search_videos(query, limit=40):
+    """YouTube web search -> [{id, title}]."""
+    html = fetch_text(SEARCH_URL + quote_plus(query))
+    if not html:
+        return []
+
+    videos = []
+    seen = set()
+    for block in _VIDEO_BLOCK.findall(html):
+        vid = _SEARCH_VIDEO_ID.search(block)
+        title = _VIDEO_TITLE.search(block)
+        if not vid or not title:
+            continue
+        if vid.group(1) in seen:
+            continue
+        seen.add(vid.group(1))
+        videos.append({'id': vid.group(1), 'title': _plain(title.group(1))})
+        if len(videos) >= limit:
+            break
+    return videos
+
+
+def deepen_show(key, bucket):
+    """Search YouTube for the show to find episodes beyond the feed window.
+
+    The channel feed only exposes a channel's ~15 latest uploads, so a show with
+    a long run looks short. A targeted search usually surfaces more of it.
+    """
+    name = bucket['name']
+    queries = ['%s English Subtitles full episode' % name if any(
+                   e.get('english') for e in bucket['episodes'])
+               else '%s bölüm' % name,
+               '%s episode' % name]
+
+    known = {episode['id'] for episode in bucket['episodes']}
+    added = 0
+
+    for query in queries:
+        for video in search_videos(query):
+            if video['id'] in known:
+                continue
+            parsed = parse_episode(video['title'])
+            if not parsed or show_key(parsed['show']) != key:
+                continue
+            known.add(video['id'])
+            bucket['episodes'].append({
+                'id': video['id'],
+                'title': video['title'],
+                'number': parsed['number'],
+                'english': parsed['english'],
+                'channel': 'YouTube search',
+                'published': '',
+            })
+            added += 1
+
+    if added:
+        bucket['episodes'] = dedupe_episodes(bucket['episodes'])
+        log('Deepened %r: +%d episodes (%d total)'
+            % (name, added, len(bucket['episodes'])))
+    return added
+
+
+def dedupe_episodes(episodes):
+    """One entry per episode number, preferring English subs then richer titles.
+
+    Several channels upload the same episode, so a raw merge shows "1, 1, 1".
+    """
+    by_number = {}
+    for episode in episodes:
+        number = episode.get('number')
+        current = by_number.get(number)
+        if current is None:
+            by_number[number] = episode
+            continue
+        better = (bool(episode.get('english')), len(episode.get('title') or ''))
+        worse = (bool(current.get('english')), len(current.get('title') or ''))
+        if better > worse:
+            by_number[number] = episode
+
+    return [by_number[n] for n in sorted(by_number)]
+
+
+def list_shows():
+    shows = crawl_shows()
+
+    if not shows:
+        notify('Could not load shows from YouTube.', error=True)
+        xbmcplugin.endOfDirectory(HANDLE, succeeded=False)
+        return
+
+    ordered = sorted(shows.items(),
+                     key=lambda kv: (-len(kv[1]['episodes']), kv[1]['name'].lower()))
+
+    for key, bucket in ordered:
+        count = len(bucket['episodes'])
+        label = '%s (%d episode%s)' % (bucket['name'], count,
+                                       '' if count == 1 else 's')
+        list_item = xbmcgui.ListItem(label=label)
+        first = bucket['episodes'][0]
+        thumb = 'https://i.ytimg.com/vi/%s/hqdefault.jpg' % first['id']
+        list_item.setArt({'thumb': thumb, 'poster': thumb,
+                          'icon': ADDON_PATH + '/icon.png',
+                          'fanart': ADDON_PATH + '/fanart.jpg'})
+        apply_info(list_item, title=bucket['name'],
+                   plot='%d episode%s grouped from YouTube channels.'
+                        % (count, '' if count == 1 else 's'))
+        xbmcplugin.addDirectoryItem(
+            handle=HANDLE, url=build_url(action='show', key=key),
+            listitem=list_item, isFolder=True)
+
+    xbmcplugin.setContent(HANDLE, 'tvshows')
+    xbmcplugin.endOfDirectory(HANDLE)
+
+
+def show_episodes(key):
+    shows = crawl_shows()
+    bucket = shows.get(key)
+
+    if not bucket:
+        notify('That show is no longer in the index.')
+        xbmcplugin.endOfDirectory(HANDLE, succeeded=False)
+        return
+
+    try:
+        deepen_show(key, bucket)
+    except Exception as exc:
+        log('Deepen failed: %s' % exc, xbmc.LOGWARNING)
+
+    episodes = bucket['episodes']
+    log('%s -> %d episodes' % (bucket['name'], len(episodes)))
+
+    for video in episodes:
+        _add_video(video, video.get('channel') or bucket['name'])
+
+    xbmcplugin.setContent(HANDLE, 'episodes')
+    xbmcplugin.endOfDirectory(HANDLE)
+
+
+def refresh_shows():
+    shows = crawl_shows(force=True)
+    notify('Re-crawled YouTube: %d shows.' % len(shows))
+    list_shows()
+
+
+# ---------------------------------------------------------------------------
 # Playback
 # ---------------------------------------------------------------------------
 
@@ -472,9 +793,11 @@ def play_video(video_id):
 
 def show_root():
     entries = [
-        (32010, 'Browse Turkish Shows', build_url(action='browse')),
+        (32010, 'Shows (grouped)', build_url(action='shows')),
         (32011, 'Search', build_url(action='search')),
-        (32012, 'Newest Episodes', build_url(action='newest')),
+        (32012, 'Browse Channels', build_url(action='browse')),
+        (32013, 'Newest Episodes', build_url(action='newest')),
+        (32014, 'Refresh YouTube Index', build_url(action='refresh')),
     ]
 
     for string_id, fallback, url in entries:
@@ -506,6 +829,12 @@ def run():
             play_video(params['id'])
         elif action == 'episodes' and params.get('channel'):
             list_episodes(params['channel'], params.get('name') or 'Turkish series')
+        elif action == 'shows':
+            list_shows()
+        elif action == 'show' and params.get('key'):
+            show_episodes(params['key'])
+        elif action == 'refresh':
+            refresh_shows()
         elif action == 'browse':
             list_browse()
         elif action == 'newest':

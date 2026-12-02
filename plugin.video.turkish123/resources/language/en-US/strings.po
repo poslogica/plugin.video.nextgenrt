@@ -8,11 +8,11 @@ msgid "Turkish Dizi"
 msgstr ""
 
 msgctxt "Addon Description"
-msgid "Turkish TV series discovered live from YouTube."
+msgid "Turkish TV series discovered on YouTube and grouped by show."
 msgstr ""
 
 msgctxt "#32010"
-msgid "Browse Turkish Shows"
+msgid "Shows (grouped)"
 msgstr ""
 
 msgctxt "#32011"
@@ -20,5 +20,13 @@ msgid "Search"
 msgstr ""
 
 msgctxt "#32012"
+msgid "Browse Channels"
+msgstr ""
+
+msgctxt "#32013"
 msgid "Newest Episodes"
+msgstr ""
+
+msgctxt "#32014"
+msgid "Refresh YouTube Index"
 msgstr ""
